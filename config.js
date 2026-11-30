@@ -1,4 +1,5 @@
-require('dotenv').config({ override: true });
+// Real environment variables (Vercel/Railway dashboard) win over a local .env file.
+require('dotenv').config({ quiet: true });
 
 // Only Google Sheets credentials are required (for check-in app)
 // Twilio + Anthropic are optional (only needed for WhatsApp bot)
@@ -36,6 +37,10 @@ function validate() {
       accountSid: process.env.TWILIO_ACCOUNT_SID || '',
       authToken: process.env.TWILIO_AUTH_TOKEN || '',
       whatsappNumber: process.env.TWILIO_WHATSAPP_NUMBER || '',
+      // Set TWILIO_VALIDATE_SIGNATURE=true to reject webhook calls not signed by Twilio.
+      enabled: process.env.TWILIO_VALIDATE_SIGNATURE === 'true',
+      // Optional: the exact webhook URL configured in Twilio, if the server can't work it out.
+      webhookUrl: process.env.TWILIO_WEBHOOK_URL || '',
     },
     anthropic: {
       apiKey: process.env.ANTHROPIC_API_KEY || '',

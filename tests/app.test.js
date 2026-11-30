@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { loadAuthConfig } = require('../auth');
-const { safeError } = require('../app');
+const { safeError, normalizeCheckin, checkinTimestamp } = require('../app');
 const { startApp, signIn, makeFakeSheets, makeLogger } = require('./helpers');
 
 const PROTECTED_APIS = [
@@ -137,63 +137,134 @@ test('Twilio webhook and health check stay public', async (t) => {
   });
   assert.equal(res.status, 200);
   assert.match(await res.text(), /<Response>/);
+
+  // No body at all doesn't crash the webhook
+  const empty = await fetch(ctx.base + '/webhook', { method: 'POST' });
+  assert.equal(empty.status, 200);
+  assert.ok(!ctx.logger.lines.join('\n').includes('10000000000'), 'phone number is masked in logs');
 });
 
-// ─── Optional ZIP and age ─────────────────────────────────────────────────────
+// ─── Every field optional, ZIP removed ────────────────────────────────────────
 
 for (const [mode, url, fn] of [
   ['restaurant', '/api/checkin', 'appendGuestLog'],
   ['pantry', '/api/checkin/pantry', 'appendPantryGuestLog'],
   ['both', '/api/checkin/both', 'appendBothLogs'],
 ]) {
-  test(`${mode}: check-in succeeds without ZIP or age`, async (t) => {
+  test(`${mode}: check-in succeeds with every field skipped`, async (t) => {
     const ctx = await startApp();
     t.after(ctx.close);
     const { cookie } = await signIn(ctx.base);
 
-    // Fields omitted entirely
-    const { zipCode, ageRange, ...withoutZipAge } = GUEST;
-    let res = await post(ctx.base, url, withoutZipAge, cookie);
+    let res = await post(ctx.base, url, {}, cookie);
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { ok: true });
 
-    // Fields sent as null / blank
-    res = await post(ctx.base, url, { ...GUEST, zipCode: null, ageRange: '  ' }, cookie);
+    res = await post(ctx.base, url, { name: null, zipCode: null, ageRange: '  ', visitType: '' }, cookie);
     assert.equal(res.status, 200);
 
     assert.equal(ctx.sheets.calls.length, 2);
     for (const call of ctx.sheets.calls) {
       assert.equal(call.fn, fn);
+      assert.equal(call.data.name, '');
       assert.equal(call.data.zipCode, '');
       assert.equal(call.data.ageRange, '');
+      assert.equal(call.data.visitType, '');
+      assert.equal(call.data.meals, 1);
+      assert.equal(call.data.bags, 1);
+      assert.equal(call.data.children, 0);
     }
   });
 
-  test(`${mode}: ZIP and age are still saved when given`, async (t) => {
+  test(`${mode}: name, age and counts are saved; ZIP is no longer stored`, async (t) => {
     const ctx = await startApp();
     t.after(ctx.close);
     const { cookie } = await signIn(ctx.base);
     const res = await post(ctx.base, url, GUEST, cookie);
     assert.equal(res.status, 200);
-    assert.equal(ctx.sheets.calls[0].data.zipCode, '10027');
-    assert.equal(ctx.sheets.calls[0].data.ageRange, '60+');
+    const d = ctx.sheets.calls[0].data;
+    assert.equal(d.name, 'Rosa Diaz');
+    assert.equal(d.ageRange, '60+');
+    assert.equal(d.visitType, 'Dining In');
+    assert.equal(d.meals, 2);
+    assert.equal(d.children, 1);
+    assert.equal(d.firstVisit, true);
+    assert.equal(d.zipCode, '');
   });
 }
 
-test('front end no longer requires ZIP or age, but still requires visit type for restaurant/both', () => {
+test('the same check-in sent twice (retry) is written once', async (t) => {
+  const ctx = await startApp();
+  t.after(ctx.close);
+  const { cookie } = await signIn(ctx.base);
+  const entry = { ...GUEST, id: 'abc123def456' };
+  const [r1, r2] = await Promise.all([post(ctx.base, '/api/checkin', entry, cookie), post(ctx.base, '/api/checkin', entry, cookie)]);
+  const r3 = await post(ctx.base, '/api/checkin', entry, cookie);
+  assert.deepEqual([r1.status, r2.status, r3.status], [200, 200, 200]);
+  assert.equal(ctx.sheets.calls.length, 1);
+  // A different id is a different check-in
+  await post(ctx.base, '/api/checkin', { ...GUEST, id: 'zzz999yyy888' }, cookie);
+  assert.equal(ctx.sheets.calls.length, 2);
+});
+
+test('a failed write can be retried with the same id', async (t) => {
+  const sheets = makeFakeSheets({ fail: true });
+  const ctx = await startApp({ sheets });
+  t.after(ctx.close);
+  const { cookie } = await signIn(ctx.base);
+  const entry = { ...GUEST, id: 'retry-me-123' };
+  assert.equal((await post(ctx.base, '/api/checkin', entry, cookie)).status, 500);
+  assert.equal((await post(ctx.base, '/api/checkin', entry, cookie)).status, 500);
+  assert.equal(sheets.calls.length, 2, 'not marked as done after a failure');
+});
+
+test('normalizeCheckin cleans up bad input instead of rejecting it', () => {
+  const now = Date.now();
+  const n = normalizeCheckin({
+    name: '  ' + 'x'.repeat(200), ageRange: 'old', visitType: 'Drive-thru',
+    children: -3, meals: 'lots', bags: 999, firstVisit: 'yes', zipCode: '10027',
+    timestamp: 'not a date',
+  });
+  assert.equal(n.name.length, 80);
+  assert.equal(n.ageRange, '');
+  assert.equal(n.visitType, '');
+  assert.equal(n.children, 0);
+  assert.equal(n.meals, 1);
+  assert.equal(n.bags, 30);
+  assert.equal(n.firstVisit, false);
+  assert.equal(n.zipCode, '');
+  assert.ok(Math.abs(Date.parse(n.timestamp) - now) < 5000);
+  assert.deepEqual(normalizeCheckin(undefined).meals, 1);
+});
+
+test('checkinTimestamp keeps real offline times but not nonsense', () => {
+  const now = Date.parse('2026-11-30T23:00:00Z');
+  const twoHoursAgo = '2026-11-30T21:00:00.000Z';
+  assert.equal(checkinTimestamp(twoHoursAgo, now), twoHoursAgo);
+  assert.equal(checkinTimestamp('2027-06-01T00:00:00Z', now), new Date(now).toISOString());
+  assert.equal(checkinTimestamp('2020-01-01T00:00:00Z', now), new Date(now).toISOString());
+  assert.equal(checkinTimestamp({}, now), new Date(now).toISOString());
+});
+
+test('front end: only a service type is required now', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'checkin.html'), 'utf8');
   const isReady = html.match(/function isReady\(\) \{([\s\S]*?)\n    \}/)[1];
   // eslint-disable-next-line no-new-func
-  const check = (mode, guestData) => new Function('mode', 'guestData', isReady)(mode, guestData);
-  const empty = { zipCode: '', ageRange: '', visitType: '' };
+  const check = (mode) => new Function('mode', 'guestData', isReady)(mode, {});
+  assert.equal(check('pantry'), true);
+  assert.equal(check('restaurant'), true);
+  assert.equal(check('both'), true);
+  assert.equal(check(''), false);
+  assert.ok(!/data-zip/.test(html), 'ZIP buttons are gone');
+});
 
-  assert.equal(check('pantry', empty), true);
-  assert.equal(check('restaurant', { ...empty, visitType: 'Dining In' }), true);
-  assert.equal(check('both', { ...empty, visitType: 'Taking Away' }), true);
-  // Unchanged: visit type still required for restaurant / both, and a mode is required
-  assert.equal(check('restaurant', empty), false);
-  assert.equal(check('both', empty), false);
-  assert.equal(check('', empty), false);
+test('pages and APIs send security headers', async (t) => {
+  const ctx = await startApp();
+  t.after(ctx.close);
+  const res = await fetch(ctx.base + '/login');
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('x-powered-by'), null);
 });
 
 // ─── No guest details in logs ─────────────────────────────────────────────────

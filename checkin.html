@@ -2,1203 +2,888 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Check-In">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#3f9d72">
+  <meta name="robots" content="noindex">
   <title>Refettorio Guest Check-In</title>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
+    :root {
+      --green: #3f9d72;
+      --green-dark: #2f7d59;
+      --green-soft: #e6f4ec;
+      --ink: #1f1f1f;
+      --muted: #5f5f5f;
+      --line: #d6d6d6;
+      --card: #f4f4f4;
+      --bg: #ffffff;
+      --red: #c0392b;
     }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: #ffffff;
-      color: #2d2d2d;
-      height: 100vh;
-      width: 100vw;
-      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      /* Fast taps don't trigger double-tap zoom, but pinch-zoom still works */
+      touch-action: manipulation;
       display: flex;
       flex-direction: column;
+      min-height: 100vh;
+      min-height: 100dvh; /* phone browsers: leave room for the address/tool bars */
     }
 
-    /* Header */
+    button { font: inherit; color: inherit; touch-action: manipulation; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; }
+
+    /* ── Header ─────────────────────────────────────────── */
     .header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 10px 20px;
+      gap: 12px;
+      padding: 10px 16px;
+      padding-top: max(10px, env(safe-area-inset-top));
       background: #fafafa;
-      border-bottom: 1px solid #e0e0e0;
+      border-bottom: 1px solid #e3e3e3;
     }
-
-    .header h1 {
-      font-size: 18px;
-      font-weight: 700;
-      color: #2d2d2d;
-    }
-
-    .guest-count {
-      font-size: 16px;
-      color: #888;
-      font-weight: 500;
-    }
-
-    .guest-count span {
-      color: #4CAF82;
-      font-weight: 700;
-    }
-
-    .header-right {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-
+    .header h1 { font-size: 18px; font-weight: 700; white-space: nowrap; }
+    .header-right { display: flex; align-items: center; gap: 12px; }
+    .guest-count { font-size: 16px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+    .guest-count strong { color: var(--green-dark); font-size: 20px; }
     .signout-btn {
-      font-size: 14px;
-      font-weight: 600;
-      color: #888;
-      background: transparent;
-      border: 1px solid #ddd;
-      border-radius: 6px;
-      padding: 4px 10px;
-      cursor: pointer;
+      font-size: 14px; font-weight: 600; color: var(--muted);
+      background: transparent; border: 1px solid var(--line); border-radius: 6px;
+      padding: 6px 10px; cursor: pointer;
     }
 
-    /* Offline banner */
-    .offline-banner {
+    .banner {
       display: none;
-      background: #e74c3c;
-      color: #fff;
       text-align: center;
-      padding: 6px;
+      padding: 6px 12px;
       font-size: 14px;
       font-weight: 600;
+      color: #fff;
+      background: var(--red);
     }
+    .banner.show { display: block; }
+    .banner.sync { background: #8a6d00; }
 
-    .offline-banner.show {
-      display: block;
-    }
-
-    /* Main content */
+    /* ── Form ───────────────────────────────────────────── */
     .main {
       flex: 1;
+      width: 100%;
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 10px 12px 12px;
       display: flex;
       flex-direction: column;
-      padding: 8px 12px;
-      gap: 6px;
-      overflow: visible;
+      gap: 10px;
     }
 
-    /* Section cards */
-    .section {
-      background: #f5f5f5;
-      border-radius: 10px;
-      padding: 8px 12px;
-      display: flex;
-      flex-direction: column;
-    }
-
-    .section.hidden {
-      display: none;
-    }
-
-    .section-auto {
-      flex: 0 0 auto;
-    }
-
-    .section-flex {
-      flex: 1;
-      min-height: 0;
-    }
+    .section { background: var(--card); border-radius: 12px; padding: 10px 12px; }
+    .section.hidden { display: none; }
 
     .section-label {
+      display: block;
       font-size: 13px;
-      font-weight: 600;
-      color: #999;
+      font-weight: 700;
+      color: var(--muted);
       text-transform: uppercase;
       letter-spacing: 0.5px;
-      margin-bottom: 6px;
+      margin-bottom: 8px;
     }
+    .section-label .opt { font-weight: 500; text-transform: none; letter-spacing: 0; }
 
-    /* Text input */
-    .autocomplete-wrapper {
-      position: relative;
+    /* Service toggle */
+    .service-toggle { display: flex; background: #e6e6e6; border-radius: 10px; padding: 3px; gap: 3px; }
+    .service-btn {
+      flex: 1;
+      min-height: 46px;
+      font-size: 17px;
+      font-weight: 700;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
     }
+    .service-btn[aria-pressed="true"] { background: var(--green); color: #fff; }
+    .service-hint { margin-top: 8px; font-size: 15px; color: var(--muted); text-align: center; }
 
+    /* Name + autocomplete */
+    .autocomplete-wrapper { position: relative; }
     .text-input {
       width: 100%;
-      font-size: 20px;
-      padding: 8px 12px;
-      border: 2px solid #e0e0e0;
+      font-size: 20px; /* 16px or more so iPhone doesn't zoom in on focus */
+      padding: 10px 12px;
+      border: 2px solid var(--line);
       border-radius: 8px;
-      background: #ffffff;
-      color: #2d2d2d;
+      background: #fff;
+      color: var(--ink);
       outline: none;
     }
-
-    .text-input:focus {
-      border-color: #4CAF82;
-    }
-
-    .text-input::placeholder {
-      color: #bbb;
-    }
-
-    /* Autocomplete dropdown */
+    .text-input:focus { border-color: var(--green); }
+    .text-input::placeholder { color: #8a8a8a; }
     .autocomplete-list {
       display: none;
       position: absolute;
-      top: 100%;
-      left: 0;
-      right: 0;
+      top: 100%; left: 0; right: 0;
       background: #fff;
-      border: 2px solid #4CAF82;
+      border: 2px solid var(--green);
       border-top: none;
       border-radius: 0 0 8px 8px;
-      z-index: 50;
-      max-height: 200px;
+      z-index: 30;
+      max-height: 240px;
       overflow-y: auto;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.12);
     }
-
-    .autocomplete-list.show {
-      display: block;
-    }
-
+    .autocomplete-list.show { display: block; }
     .autocomplete-item {
-      padding: 10px 12px;
-      font-size: 18px;
-      cursor: pointer;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+      display: flex; justify-content: space-between; align-items: center; width: 100%;
+      padding: 12px; font-size: 18px; text-align: left;
+      background: #fff; border: none; border-bottom: 1px solid #eee; cursor: pointer;
     }
+    .autocomplete-item:hover, .autocomplete-item.active { background: var(--green-soft); }
+    .autocomplete-item .ac-age { color: var(--muted); font-size: 15px; }
 
-    .autocomplete-item:active {
-      background: #e8f5e9;
-    }
-
-    .autocomplete-item .ac-zip {
-      color: #999;
-      font-size: 15px;
-    }
-
-    /* Other zip input row */
-    .other-zip-row {
-      display: none;
-      flex-direction: row;
-      gap: 8px;
-      align-items: center;
-      margin-top: 6px;
-    }
-
-    .other-zip-row.show {
-      display: flex;
-    }
-
-    .zip-input {
-      width: 120px;
-      font-size: 20px;
-      padding: 8px 12px;
-      border: 2px solid #e0e0e0;
-      border-radius: 8px;
-      background: #ffffff;
-      color: #2d2d2d;
-      text-align: center;
-      outline: none;
-    }
-
-    .zip-input:focus {
-      border-color: #4CAF82;
-    }
-
-    .zip-ok-btn {
-      min-height: 44px;
-      padding: 8px 20px;
-      font-size: 18px;
-      font-weight: 600;
-      border: none;
-      border-radius: 8px;
-      background: #4CAF82;
-      color: #fff;
-      cursor: pointer;
-    }
-
-    /* Button grids */
-    .btn-grid {
-      display: grid;
-      gap: 6px;
-      flex: 1;
-    }
-
-    .btn-grid.cols-2 {
-      grid-template-columns: 1fr 1fr;
-    }
-
-    .btn-grid.cols-3 {
-      grid-template-columns: 1fr 1fr 1fr;
-    }
-
-    .btn-grid.zip-grid {
-      grid-template-columns: 1fr 1fr 1fr 1fr;
-      grid-template-rows: 1fr 1fr;
-    }
-
-    /* Selection buttons */
+    /* Choice buttons */
+    .btn-grid { display: grid; gap: 8px; }
+    .cols-2 { grid-template-columns: 1fr 1fr; }
+    .cols-3 { grid-template-columns: 1fr 1fr 1fr; }
     .btn {
-      font-size: 20px;
+      min-height: 54px;
+      font-size: 19px;
       font-weight: 600;
-      border: 2px solid #e0e0e0;
+      border: 2px solid var(--line);
       border-radius: 10px;
-      background: #ffffff;
-      color: #2d2d2d;
-      cursor: pointer;
-      transition: background 0.12s, border-color 0.12s, color 0.12s;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 4px;
-      user-select: none;
-      min-height: 0;
-    }
-
-    .btn:active {
-      background: #e8f5e9;
-    }
-
-    .btn.selected {
-      background: #4CAF82;
-      border-color: #4CAF82;
-      color: #ffffff;
-    }
-
-    .btn-other {
-      font-size: 18px;
-      color: #999;
-    }
-
-    /* Inline counter (inside visit type buttons) */
-    .inline-counter {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      margin-left: 8px;
-    }
-
-    .inline-counter.hidden {
-      display: none;
-    }
-
-    .inline-counter-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 36px;
-      height: 36px;
-      font-size: 22px;
-      font-weight: 700;
-      border-radius: 50%;
-      background: rgba(255,255,255,0.3);
-      color: #fff;
-      user-select: none;
-      cursor: pointer;
-    }
-
-    .inline-counter-btn:active {
-      background: rgba(255,255,255,0.5);
-    }
-
-    .inline-counter-val {
-      font-size: 26px;
-      font-weight: 700;
-      min-width: 28px;
-      text-align: center;
-    }
-
-    /* Counter (bags) */
-    .counter {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 16px;
-      flex: 1;
-    }
-
-    .counter-btn {
-      width: 64px;
-      height: 64px;
-      font-size: 32px;
-      font-weight: 700;
-      border: 2px solid #e0e0e0;
-      border-radius: 50%;
-      background: #ffffff;
-      color: #2d2d2d;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      user-select: none;
-      transition: background 0.12s;
-    }
-
-    .counter-btn:active {
-      background: #e8f5e9;
-    }
-
-    .counter-value {
-      font-size: 48px;
-      font-weight: 700;
-      color: #2d2d2d;
-      min-width: 80px;
-      text-align: center;
-    }
-
-    /* Children counter row */
-    .children-row {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      margin-top: 6px;
-    }
-
-    .children-label {
-      font-size: 17px;
-      font-weight: 600;
-      color: #666;
-    }
-
-    .children-count {
-      font-size: 24px;
-      font-weight: 700;
-      min-width: 32px;
-      text-align: center;
-    }
-
-    .children-counter-btn {
-      width: 40px;
-      height: 40px;
-      font-size: 22px;
-      border: 2px solid #e0e0e0;
       background: #fff;
-      color: #2d2d2d;
-      border-radius: 50%;
-    }
-
-    .children-counter-btn:active {
-      background: #e8f5e9;
-    }
-
-    /* First Visit toggle (inline in age section) */
-    .first-visit-row {
-      margin-top: 6px;
-    }
-
-    .first-visit-btn {
-      width: 100%;
-      min-height: 40px;
-      font-size: 17px;
-      font-weight: 600;
-      border: 2px solid #e0e0e0;
-      border-radius: 10px;
-      background: #ffffff;
-      color: #2d2d2d;
       cursor: pointer;
-      transition: background 0.12s, border-color 0.12s, color 0.12s;
       user-select: none;
+      padding: 4px 6px;
     }
+    .btn:active { background: var(--green-soft); }
+    .btn[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; }
 
-    .first-visit-btn.selected {
-      background: #4CAF82;
-      border-color: #4CAF82;
-      color: #ffffff;
+    /* Counters */
+    .counter { display: flex; align-items: center; justify-content: center; gap: 18px; }
+    .counter-btn {
+      width: 60px; height: 60px;
+      font-size: 32px; font-weight: 700; line-height: 1;
+      border: 2px solid var(--line); border-radius: 50%;
+      background: #fff; cursor: pointer; user-select: none;
+      display: flex; align-items: center; justify-content: center;
     }
+    .counter-btn:active { background: var(--green-soft); }
+    .counter-btn:disabled { opacity: 0.35; cursor: default; }
+    .counter-value { font-size: 44px; font-weight: 700; min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
 
-    /* Service type toggle (inside form) */
-    .service-toggle {
-      display: flex;
-      background: #e8e8e8;
-      border-radius: 10px;
-      padding: 3px;
-    }
+    .small-counter { gap: 12px; }
+    .small-counter .counter-btn { width: 46px; height: 46px; font-size: 26px; }
+    .small-counter .counter-value { font-size: 28px; min-width: 40px; }
 
-    .service-btn {
-      flex: 1;
-      padding: 10px;
-      font-size: 16px;
-      font-weight: 700;
-      border: none;
-      border-radius: 8px;
-      background: transparent;
-      color: #999;
-      cursor: pointer;
-      transition: background 0.15s, color 0.15s;
-    }
+    .visit-row { margin-top: 10px; }
+    .visit-row .btn { min-height: 46px; font-size: 17px; }
 
-    .service-btn.active {
-      background: #4CAF82;
-      color: #ffffff;
-    }
+    .extras { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center; }
+    .extra-label { font-size: 16px; font-weight: 600; color: var(--muted); text-align: center; margin-bottom: 4px; }
+    .extra-hint { font-size: 13px; color: var(--muted); text-align: center; margin-top: 4px; min-height: 1em; }
+    .first-visit-btn { min-height: 54px; width: 100%; }
 
-    /* Check In button */
+    /* ── Submit bar: always on screen ───────────────────── */
     .submit-bar {
-      padding: 8px 12px 12px;
+      position: sticky;
+      bottom: 0;
+      z-index: 20;
+      background: rgba(255,255,255,0.96);
+      border-top: 1px solid #e3e3e3;
+      padding: 10px 12px;
+      padding-bottom: max(10px, env(safe-area-inset-bottom));
     }
-
+    .submit-inner { max-width: 760px; margin: 0 auto; display: flex; gap: 10px; }
+    .btn-clear {
+      min-height: 60px; padding: 0 16px;
+      font-size: 17px; font-weight: 600;
+      border: 2px solid var(--line); border-radius: 12px;
+      background: #fff; color: var(--muted); cursor: pointer;
+    }
     .btn-submit {
-      width: 100%;
+      flex: 1;
       min-height: 60px;
-      font-size: 24px;
+      font-size: 22px;
       font-weight: 700;
       border: none;
       border-radius: 12px;
-      background: #ddd;
+      background: #9e9e9e;
       color: #fff;
       cursor: not-allowed;
-      transition: background 0.15s;
       user-select: none;
     }
+    .btn-submit .sub { display: block; font-size: 14px; font-weight: 500; }
+    .btn-submit:not(:disabled) { background: var(--green); cursor: pointer; }
+    .btn-submit:not(:disabled):active { background: var(--green-dark); }
 
-    .btn-submit.ready {
-      background: #4CAF82;
-      cursor: pointer;
+    /* Toast after check-in (with Undo) */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(96px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 40;
+      display: none;
+      align-items: center;
+      gap: 14px;
+      max-width: calc(100% - 24px);
+      background: #222;
+      color: #fff;
+      padding: 10px 12px 10px 16px;
+      border-radius: 12px;
+      font-size: 17px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.25);
+    }
+    .toast.show { display: flex; }
+    .toast-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .toast button {
+      flex: none;
+      background: transparent; color: #8ee3b5;
+      border: 1px solid #8ee3b5; border-radius: 8px;
+      padding: 8px 14px; font-weight: 700; cursor: pointer;
     }
 
-    .btn-submit.ready:active {
-      background: #3d9e72;
-    }
-
-    /* Success flash */
     .flash {
       display: none;
-      position: fixed;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background: rgba(76, 175, 130, 0.18);
-      z-index: 100;
+      position: fixed; inset: 0;
+      background: rgba(76, 175, 130, 0.2);
+      z-index: 35;
       pointer-events: none;
     }
+    .flash.show { display: block; animation: flashAnim 0.4s ease-out forwards; }
+    @keyframes flashAnim { from { opacity: 1; } to { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .flash.show { animation: none; display: none; } }
 
-    .flash.show {
-      display: block;
-      animation: flashAnim 0.4s ease-out forwards;
-    }
-
-    @keyframes flashAnim {
-      0% { opacity: 1; }
-      100% { opacity: 0; }
-    }
-
-    /* Queue indicator */
-    .queue-count {
-      display: none;
-      position: fixed;
-      bottom: 80px;
-      right: 16px;
-      background: #e74c3c;
-      color: #fff;
-      padding: 4px 12px;
-      border-radius: 20px;
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    .queue-count.show {
-      display: block;
+    /* Small phones: tighten things up */
+    @media (max-width: 420px) {
+      .header { padding-left: 12px; padding-right: 12px; }
+      .header h1 { font-size: 16px; }
+      .guest-count { font-size: 14px; }
+      .btn { min-height: 50px; font-size: 17px; }
+      .counter-value { font-size: 38px; }
+      .btn-clear { padding: 0 12px; }
     }
   </style>
 </head>
 <body>
 
-  <div class="header">
+  <header class="header">
     <h1>Refettorio Harlem</h1>
     <div class="header-right">
-      <div class="guest-count">Today: <span id="guestCount">0</span> guests</div>
-      <form method="post" action="/logout" class="signout-form">
-        <button type="submit" class="signout-btn">Sign out</button>
+      <div class="guest-count" aria-live="polite">Today: <strong id="guestCount">0</strong></div>
+      <form method="post" action="/logout" id="signoutForm">
+        <button type="submit" class="signout-btn" data-native-enter>Sign out</button>
       </form>
     </div>
-  </div>
+  </header>
 
-  <div class="offline-banner" id="offlineBanner">Offline — submissions will sync when wifi returns</div>
+  <div class="banner" id="offlineBanner" role="status">Offline: check-ins are saved on this device and will send when wifi returns</div>
+  <div class="banner sync" id="syncBanner" role="status"></div>
 
   <div class="flash" id="flash"></div>
 
-  <div class="main" id="mainContent">
+  <main class="main" id="mainContent">
 
-    <!-- 1. Name with autocomplete -->
-    <div class="section section-auto" id="sectionName">
-      <div class="section-label">Name (optional)</div>
+    <!-- Service type (remembered on this device) -->
+    <section class="section">
+      <span class="section-label" id="serviceLabel">Service</span>
+      <div class="service-toggle" role="group" aria-labelledby="serviceLabel">
+        <button type="button" class="service-btn" data-mode="restaurant" aria-pressed="false">Restaurant</button>
+        <button type="button" class="service-btn" data-mode="pantry" aria-pressed="false">Pantry</button>
+        <button type="button" class="service-btn" data-mode="both" aria-pressed="false">Both</button>
+      </div>
+      <p class="service-hint" id="serviceHint">Pick a service to start. This device will remember it.</p>
+    </section>
+
+    <!-- Name -->
+    <section class="section">
+      <label class="section-label" for="nameInput">Name <span class="opt">(optional)</span></label>
       <div class="autocomplete-wrapper">
-        <input type="text" class="text-input" id="nameInput" placeholder="First name or skip" autocomplete="off" autocorrect="off" autocapitalize="words" tabindex="1">
-        <div class="autocomplete-list" id="autocompleteList"></div>
+        <input type="text" class="text-input" id="nameInput" placeholder="First name, or skip"
+               autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false"
+               enterkeyhint="done" maxlength="80"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="autocompleteList">
+        <div class="autocomplete-list" id="autocompleteList" role="listbox" aria-label="Returning guests"></div>
       </div>
-    </div>
+    </section>
 
-    <!-- 2. Zip Code -->
-    <div class="section section-flex" id="sectionZip">
-      <div class="section-label">Zip Code (optional)</div>
-      <div class="btn-grid zip-grid">
-        <button class="btn" data-zip="10026" tabindex="2">10026</button>
-        <button class="btn" data-zip="10027" tabindex="2">10027</button>
-        <button class="btn" data-zip="10029" tabindex="2">10029</button>
-        <button class="btn" data-zip="10031" tabindex="2">10031</button>
-        <button class="btn" data-zip="10035" tabindex="2">10035</button>
-        <button class="btn" data-zip="10037" tabindex="2">10037</button>
-        <button class="btn" data-zip="10039" tabindex="2">10039</button>
-        <button class="btn btn-other" data-zip="other" tabindex="2">Other</button>
+    <!-- Age -->
+    <section class="section">
+      <span class="section-label" id="ageLabel">Age <span class="opt">(optional)</span></span>
+      <div class="btn-grid cols-3" role="group" aria-labelledby="ageLabel">
+        <button type="button" class="btn" data-age="Under 18" aria-pressed="false">Under 18</button>
+        <button type="button" class="btn" data-age="18-59" aria-pressed="false">18 – 59</button>
+        <button type="button" class="btn" data-age="60+" aria-pressed="false">60+</button>
       </div>
-      <div class="other-zip-row" id="otherZipRow">
-        <input type="number" class="zip-input" id="otherZipInput" placeholder="Zip" maxlength="5" inputmode="numeric" tabindex="2">
-        <button class="zip-ok-btn" id="otherZipOk" tabindex="2">OK</button>
-      </div>
-    </div>
+    </section>
 
-    <!-- 3. Age Range + Children + First Visit -->
-    <div class="section section-flex" id="sectionAge">
-      <div class="section-label">Age Range (optional)</div>
-      <div class="btn-grid cols-3">
-        <button class="btn" data-age="Under 18" tabindex="3">Under 18</button>
-        <button class="btn" data-age="18-59" tabindex="3">18 – 59</button>
-        <button class="btn" data-age="60+" tabindex="3">60+</button>
+    <!-- Meals (restaurant / both) -->
+    <section class="section hidden" id="sectionMeals">
+      <span class="section-label" id="mealsLabel">Meals</span>
+      <div class="counter" role="group" aria-labelledby="mealsLabel">
+        <button type="button" class="counter-btn" id="mealsMinus" aria-label="One fewer meal">&minus;</button>
+        <div class="counter-value" id="mealsValue">1</div>
+        <button type="button" class="counter-btn" id="mealsPlus" aria-label="One more meal">+</button>
       </div>
-      <div class="children-row">
-        <span class="children-label">Children:</span>
-        <span class="inline-counter-btn children-counter-btn" id="childrenMinus" tabindex="3">&minus;</span>
-        <span class="children-count" id="childrenValue">0</span>
-        <span class="inline-counter-btn children-counter-btn" id="childrenPlus" tabindex="3">+</span>
+      <div class="btn-grid cols-2 visit-row" role="group" aria-label="Dining in or taking away (optional)">
+        <button type="button" class="btn" data-visit="Dining In" aria-pressed="false">Dining In</button>
+        <button type="button" class="btn" data-visit="Taking Away" aria-pressed="false">Taking Away</button>
       </div>
-      <div class="first-visit-row">
-        <button class="first-visit-btn" id="firstVisitBtn" tabindex="4">First Visit</button>
-      </div>
-    </div>
+    </section>
 
-    <!-- 4. Service Type -->
-    <div class="section section-auto" id="sectionService">
-      <div class="section-label">Service Type</div>
-      <div class="service-toggle">
-        <button class="service-btn" id="modeRestaurant" data-mode="restaurant" tabindex="5">Restaurant</button>
-        <button class="service-btn" id="modePantry" data-mode="pantry" tabindex="5">Pantry</button>
-        <button class="service-btn" id="modeBoth" data-mode="both" tabindex="5">Both</button>
-      </div>
-    </div>
-
-    <!-- 5. Visit Type (restaurant / both — hidden until mode selected) -->
-    <div class="section section-flex hidden" id="sectionVisit">
-      <div class="section-label">Visit Type</div>
-      <div class="btn-grid cols-2">
-        <button class="btn" data-visit="Dining In" id="dineinBtn" tabindex="6">
-          <span id="dineinLabel">Dining In</span>
-          <span id="dineinCounter" class="inline-counter hidden">
-            <span class="inline-counter-btn" id="guestsMinus">&minus;</span>
-            <span class="inline-counter-val" id="guestsValue">1</span>
-            <span class="inline-counter-btn" id="guestsPlus">+</span>
-          </span>
-        </button>
-        <button class="btn" data-visit="Taking Away" id="takeawayBtn" tabindex="6">
-          <span id="takeawayLabel">Taking Away</span>
-          <span id="takeawayCounter" class="inline-counter hidden">
-            <span class="inline-counter-btn" id="mealsMinus">&minus;</span>
-            <span class="inline-counter-val" id="mealsValue">1</span>
-            <span class="inline-counter-btn" id="mealsPlus">+</span>
-          </span>
-        </button>
-      </div>
-    </div>
-
-    <!-- 6. Bags counter (pantry / both — hidden until mode selected) -->
-    <div class="section section-flex hidden" id="sectionBags">
-      <div class="section-label">Number of Bags</div>
-      <div class="counter">
-        <button class="counter-btn" id="bagsMinus" tabindex="7">&minus;</button>
+    <!-- Bags (pantry / both) -->
+    <section class="section hidden" id="sectionBags">
+      <span class="section-label" id="bagsLabel">Bags</span>
+      <div class="counter" role="group" aria-labelledby="bagsLabel">
+        <button type="button" class="counter-btn" id="bagsMinus" aria-label="One fewer bag">&minus;</button>
         <div class="counter-value" id="bagsValue">1</div>
-        <button class="counter-btn" id="bagsPlus" tabindex="7">+</button>
+        <button type="button" class="counter-btn" id="bagsPlus" aria-label="One more bag">+</button>
       </div>
-    </div>
+    </section>
 
-  </div>
+    <!-- Optional extras -->
+    <section class="section">
+      <div class="extras">
+        <div>
+          <div class="extra-label" id="kidsLabel">Kids</div>
+          <div class="counter small-counter" role="group" aria-labelledby="kidsLabel">
+            <button type="button" class="counter-btn" id="kidsMinus" aria-label="One fewer kid">&minus;</button>
+            <div class="counter-value" id="kidsValue">0</div>
+            <button type="button" class="counter-btn" id="kidsPlus" aria-label="One more kid">+</button>
+          </div>
+          <div class="extra-hint" id="kidsHint"></div>
+        </div>
+        <button type="button" class="btn first-visit-btn" id="firstVisitBtn" aria-pressed="false">First visit</button>
+      </div>
+    </section>
+
+  </main>
 
   <div class="submit-bar">
-    <button class="btn-submit" id="submitBtn" disabled tabindex="8">Check In</button>
+    <div class="submit-inner">
+      <button type="button" class="btn-clear" id="clearBtn" data-native-enter>Clear</button>
+      <button type="button" class="btn-submit" id="submitBtn" disabled>
+        Check In <span class="sub" id="submitSummary">Pick a service first</span>
+      </button>
+    </div>
   </div>
 
-  <div class="queue-count" id="queueCount"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span class="toast-text" id="toastText"></span>
+    <button type="button" id="undoBtn" data-native-enter>Undo</button>
+  </div>
 
   <script>
-    // ─── State ────────────────────────────────────────────────────
+  (function () {
+    'use strict';
+
+    // ─── Storage (wrapped: private browsing can block localStorage) ──
     const QUEUE_KEY = 'refettorio_checkin_queue';
-    const COUNT_KEY = 'refettorio_guest_count';
-    const COUNT_DATE_KEY = 'refettorio_guest_count_date';
+    const FAILED_KEY = 'refettorio_checkin_failed';
     const MODE_KEY = 'refettorio_checkin_mode';
     const HISTORY_KEY = 'refettorio_guest_history';
+    const SERVER_COUNT_KEY = 'refettorio_server_count';
 
-    let mode = localStorage.getItem(MODE_KEY) || '';
-    let guestData = { name: '', zipCode: '', visitType: '', ageRange: '', meals: 1, guests: 1, bags: 1, children: 0, firstVisit: false };
-    let localCount = loadLocalCount();
-
-    const submitBtn = document.getElementById('submitBtn');
-    const nameInput = document.getElementById('nameInput');
-    const mainContent = document.getElementById('mainContent');
-    const autocompleteList = document.getElementById('autocompleteList');
-
-    // ─── Init ─────────────────────────────────────────────────────
-    if (mode) applyMode(mode, false);
-    updateCountDisplay();
-    fetchServerCount();
-    fetchGuestHistory();
-    processQueue();
-
-    // Online/offline
-    window.addEventListener('online', () => {
-      document.getElementById('offlineBanner').classList.remove('show');
-      setTimeout(processQueue, 1000);
-      setTimeout(processQueue, 5000);
-      setTimeout(processQueue, 15000);
-    });
-    window.addEventListener('offline', () => {
-      document.getElementById('offlineBanner').classList.add('show');
-    });
-    if (!navigator.onLine) {
-      document.getElementById('offlineBanner').classList.add('show');
+    function load(key, fallback) {
+      try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch { return fallback; }
+    }
+    function save(key, value) {
+      try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+    }
+    function remove(key) {
+      try { localStorage.removeItem(key); } catch {}
     }
 
-    // ─── Staff session ────────────────────────────────────────────
-    // The check-in APIs require a staff sign-in. If the session has expired,
-    // send the tablet back to the sign-in page; queued check-ins stay saved
-    // on the tablet and sync after signing in again.
-    function handleAuthFailure(res) {
-      if (res.status === 401) {
-        window.location.href = '/login?error=expired&next=' + encodeURIComponent('/checkin');
-        return true;
-      }
-      return false;
+    const UNDO_MS = 5000;           // a check-in waits this long before sending, so Undo can cancel it
+    const COUNT_REFRESH_MS = 30000; // keep the count in step with the other devices
+    const STUCK_MS = 20000;         // show the "waiting to send" banner after this long
+
+    const $ = (id) => document.getElementById(id);
+    const nameInput = $('nameInput');
+    const autocompleteList = $('autocompleteList');
+    const submitBtn = $('submitBtn');
+
+    let mode = '';
+    try { mode = localStorage.getItem(MODE_KEY) || ''; } catch {}
+    if (!['restaurant', 'pantry', 'both'].includes(mode)) mode = '';
+
+    let form = blankForm();
+    function blankForm() {
+      return { ageRange: '', visitType: '', meals: 1, bags: 1, kids: 0, firstVisit: false };
     }
 
-    // ─── Guest History (autocomplete) ─────────────────────────────
-    function getGuestHistory() {
+    const hasMeals = () => mode === 'restaurant' || mode === 'both';
+    const hasBags = () => mode === 'pantry' || mode === 'both';
+
+    // People a check-in adds to today's count (the server counts the same way):
+    // restaurant/both → meals (kids' meals included); pantry → the guest plus kids.
+    function peopleFor(entry) {
+      if (entry.mode === 'pantry') return 1 + (entry.children || 0);
+      return entry.meals != null ? entry.meals : 1;
+    }
+
+    // ─── Today's count: everyone's total from the sheet + this device's unsent ──
+    function dayKey(d) { return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+    function serverCount() {
+      const c = load(SERVER_COUNT_KEY, null);
+      return c && c.date === dayKey(new Date()) ? c.count : 0;
+    }
+    function setServerCount(n) {
+      save(SERVER_COUNT_KEY, { date: dayKey(new Date()), count: n });
+    }
+    function updateCount() {
+      const today = dayKey(new Date());
+      const unsent = getQueue()
+        .filter((e) => e.timestamp && dayKey(new Date(e.timestamp)) === today)
+        .reduce((sum, e) => sum + peopleFor(e), 0);
+      $('guestCount').textContent = serverCount() + unsent;
+    }
+    async function refreshServerCount() {
       try {
-        return JSON.parse(localStorage.getItem(HISTORY_KEY)) || {};
-      } catch {
-        return {};
+        const res = await fetch('/api/checkin/count', { credentials: 'same-origin' });
+        if (handleAuthFailure(res)) return;
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.count === 'number') setServerCount(data.count);
+        }
+      } catch {}
+      updateCount();
+    }
+
+    // ─── Staff session ─────────────────────────────────────────────
+    // If the sign-in has expired, go back to the sign-in page. Unsent
+    // check-ins stay on this device and send after signing in again.
+    let redirecting = false;
+    function handleAuthFailure(res) {
+      if (res.status !== 401) return false;
+      if (!redirecting) {
+        redirecting = true;
+        window.location.href = '/login?error=expired&next=' + encodeURIComponent('/checkin');
       }
+      return true;
     }
 
-    function saveGuestToHistory(name, zipCode) {
+    $('signoutForm').addEventListener('submit', (e) => {
+      const unsent = getQueue().length;
+      if (unsent > 0 && !window.confirm(unsent + ' check-in(s) haven’t sent yet. They’ll stay on this device and send after the next sign-in. Sign out?')) {
+        e.preventDefault();
+        return;
+      }
+      // Don't leave guest names on a shared device.
+      remove(HISTORY_KEY);
+    });
+
+    // ─── Service type ──────────────────────────────────────────────
+    document.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => setMode(btn.getAttribute('data-mode')));
+    });
+
+    function setMode(newMode) {
+      mode = newMode;
+      try { if (mode) localStorage.setItem(MODE_KEY, mode); } catch {}
+      document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-mode') === mode)));
+      $('sectionMeals').classList.toggle('hidden', !hasMeals());
+      $('sectionBags').classList.toggle('hidden', !hasBags());
+      $('serviceHint').style.display = mode ? 'none' : '';
+      render();
+    }
+
+    // ─── Toggle groups (tap again to un-select) ───────────────────
+    function toggleGroup(attr, key) {
+      document.querySelectorAll('[' + attr + ']').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const value = btn.getAttribute(attr);
+          form[key] = form[key] === value ? '' : value;
+          render();
+        });
+      });
+    }
+    toggleGroup('data-age', 'ageRange');
+    toggleGroup('data-visit', 'visitType');
+
+    $('firstVisitBtn').addEventListener('click', () => { form.firstVisit = !form.firstVisit; render(); });
+
+    // ─── Counters ──────────────────────────────────────────────────
+    function counter(minusId, plusId, key, min, max) {
+      $(minusId).addEventListener('click', () => { if (form[key] > min) { form[key]--; render(); } });
+      $(plusId).addEventListener('click', () => { if (form[key] < max) { form[key]++; render(); } });
+    }
+    counter('mealsMinus', 'mealsPlus', 'meals', 0, 99);
+    counter('bagsMinus', 'bagsPlus', 'bags', 0, 30);
+    counter('kidsMinus', 'kidsPlus', 'kids', 0, 30);
+
+    // ─── Render ────────────────────────────────────────────────────
+    function totalMeals() { return form.meals + form.kids; }
+    function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+    function render() {
+      document.querySelectorAll('[data-age]').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-age') === form.ageRange)));
+      document.querySelectorAll('[data-visit]').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-visit') === form.visitType)));
+      $('firstVisitBtn').setAttribute('aria-pressed', String(form.firstVisit));
+      $('mealsValue').textContent = form.meals;
+      $('bagsValue').textContent = form.bags;
+      $('kidsValue').textContent = form.kids;
+      $('mealsMinus').disabled = form.meals <= 0;
+      $('bagsMinus').disabled = form.bags <= 0;
+      $('kidsMinus').disabled = form.kids <= 0;
+      $('kidsHint').textContent = hasMeals() ? 'Kids’ meals are added to Meals' : '';
+
+      const parts = [];
+      if (hasMeals()) parts.push(plural(totalMeals(), 'meal'));
+      if (hasBags()) parts.push(plural(form.bags, 'bag'));
+      $('submitSummary').textContent = mode ? parts.join(' · ') : 'Pick a service first';
+      submitBtn.disabled = !isReady();
+    }
+
+    // Everything on the form is optional; only the service type is needed.
+    function isReady() {
+      return Boolean(mode);
+    }
+
+    // ─── Autocomplete (returning guests: name + last age) ─────────
+    function getHistory() { return load(HISTORY_KEY, {}); }
+
+    function rememberGuest(name, ageRange) {
       if (!name || name === 'Anonymous Guest') return;
-      const history = getGuestHistory();
+      const history = getHistory();
       const key = name.toLowerCase();
-      // ZIP is optional: don't wipe a ZIP we already know for this guest.
-      const previousZip = history[key] ? history[key].zipCode : '';
-      history[key] = { name: name, zipCode: zipCode || previousZip || '' };
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+      const prev = history[key];
+      history[key] = { name: name, ageRange: ageRange || (prev && prev.ageRange) || '' };
+      save(HISTORY_KEY, history);
     }
 
-    // Load guest history from server (Google Sheet) and merge into localStorage
     async function fetchGuestHistory() {
       try {
         const res = await fetch('/api/checkin/guests', { credentials: 'same-origin' });
         if (handleAuthFailure(res) || !res.ok) return;
         const data = await res.json();
-        if (!data.guests || data.guests.length === 0) return;
-        const history = getGuestHistory();
+        if (!data.guests || !data.guests.length) return;
+        const history = getHistory();
         for (const g of data.guests) {
+          if (!g || !g.name) continue;
           const key = g.name.toLowerCase();
-          // Server data fills in gaps; local data takes priority (more recent)
-          if (!history[key]) {
-            history[key] = { name: g.name, zipCode: g.zipCode };
+          // The sheet fills gaps; what this device saw most recently wins.
+          if (!history[key] || !history[key].ageRange) {
+            history[key] = { name: g.name, ageRange: (history[key] && history[key].ageRange) || g.ageRange || '' };
           }
         }
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+        save(HISTORY_KEY, history);
       } catch {}
     }
 
+    let matches = [];
+    let activeIndex = -1;
+
     nameInput.addEventListener('input', () => {
       const val = nameInput.value.trim().toLowerCase();
-      if (val.length < 1) {
-        hideAutocomplete();
-        return;
-      }
-      const history = getGuestHistory();
-      const matches = Object.values(history)
-        .filter(g => g.name.toLowerCase().startsWith(val))
-        .slice(0, 5);
-      if (matches.length === 0) {
-        hideAutocomplete();
-        return;
-      }
-      autocompleteList.innerHTML = matches.map(g =>
-        '<div class="autocomplete-item" data-acname="' + escapeHtml(g.name) + '" data-aczip="' + escapeHtml(g.zipCode) + '">' +
+      if (!val) return hideAutocomplete();
+      matches = Object.values(getHistory())
+        .filter((g) => g && g.name && g.name.toLowerCase().startsWith(val))
+        .slice(0, 6);
+      if (!matches.length) return hideAutocomplete();
+      activeIndex = -1;
+      autocompleteList.innerHTML = matches.map((g, i) =>
+        '<button type="button" class="autocomplete-item" role="option" id="ac' + i + '" data-i="' + i + '" tabindex="-1">' +
           '<span>' + escapeHtml(g.name) + '</span>' +
-          '<span class="ac-zip">' + escapeHtml(g.zipCode) + '</span>' +
-        '</div>'
+          '<span class="ac-age">' + escapeHtml(g.ageRange || '') + '</span>' +
+        '</button>'
       ).join('');
       autocompleteList.classList.add('show');
+      nameInput.setAttribute('aria-expanded', 'true');
     });
 
-    autocompleteList.addEventListener('click', (e) => {
+    // pointerdown fires before the input loses focus, so the tap always lands
+    autocompleteList.addEventListener('pointerdown', (e) => {
       const item = e.target.closest('.autocomplete-item');
       if (!item) return;
-      const name = item.getAttribute('data-acname');
-      const zip = item.getAttribute('data-aczip');
-      nameInput.value = name;
-      guestData.name = name;
-      selectZipCode(zip);
-      hideAutocomplete();
+      e.preventDefault();
+      pickGuest(matches[Number(item.getAttribute('data-i'))]);
     });
+
+    function pickGuest(g) {
+      if (!g) return;
+      nameInput.value = g.name;
+      if (g.ageRange) form.ageRange = g.ageRange;
+      hideAutocomplete();
+      render();
+    }
+
+    function setActive(i) {
+      const items = autocompleteList.querySelectorAll('.autocomplete-item');
+      if (!items.length) return;
+      activeIndex = (i + items.length) % items.length;
+      items.forEach((el, n) => el.classList.toggle('active', n === activeIndex));
+      nameInput.setAttribute('aria-activedescendant', 'ac' + activeIndex);
+    }
 
     nameInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Tab' && autocompleteList.classList.contains('show')) {
-        // Select the first autocomplete item
-        const firstItem = autocompleteList.querySelector('.autocomplete-item');
-        if (firstItem) {
-          e.preventDefault();
-          const name = firstItem.getAttribute('data-acname');
-          const zip = firstItem.getAttribute('data-aczip');
-          nameInput.value = name;
-          guestData.name = name;
-          selectZipCode(zip);
-          hideAutocomplete();
-          // Move focus to next field
-          document.querySelector('[data-zip]').focus();
-        }
-      }
+      const open = autocompleteList.classList.contains('show');
+      if (!open) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); setActive(activeIndex + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(activeIndex - 1); }
+      else if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); pickGuest(matches[Math.max(activeIndex, 0)]); }
+      else if (e.key === 'Enter' && activeIndex >= 0) { e.preventDefault(); pickGuest(matches[activeIndex]); }
+      else if (e.key === 'Escape') { e.preventDefault(); hideAutocomplete(); }
     });
 
-    nameInput.addEventListener('blur', () => {
-      // Delay to allow click on autocomplete item
-      setTimeout(hideAutocomplete, 200);
-    });
+    nameInput.addEventListener('blur', () => setTimeout(hideAutocomplete, 150));
 
     function hideAutocomplete() {
       autocompleteList.classList.remove('show');
+      nameInput.setAttribute('aria-expanded', 'false');
+      nameInput.removeAttribute('aria-activedescendant');
+      activeIndex = -1;
     }
 
     function escapeHtml(str) {
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
-    // Programmatically select a zip code
-    function selectZipCode(zip) {
-      // Clear current selection
-      document.querySelectorAll('[data-zip]').forEach(b => b.classList.remove('selected'));
-      document.getElementById('otherZipRow').classList.remove('show');
-      document.getElementById('otherZipInput').value = '';
-
-      // Try to find a matching button
-      const matchBtn = document.querySelector('[data-zip="' + zip + '"]');
-      if (matchBtn) {
-        matchBtn.classList.add('selected');
-        guestData.zipCode = zip;
-      } else if (zip) {
-        // It's a custom zip — set as "other"
-        document.querySelector('[data-zip="other"]').classList.add('selected');
-        document.getElementById('otherZipInput').value = zip;
-        guestData.zipCode = zip;
+    // ─── Keyboard (laptop): Enter checks in, Esc clears ───────────
+    // Enter checks in even right after clicking an age/meal button (Space
+    // still presses a focused button). Only Clear, Undo and Sign out keep
+    // their normal Enter behaviour.
+    document.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      const keepsEnter = e.target && e.target.closest && e.target.closest('[data-native-enter]');
+      if (e.key === 'Enter' && !keepsEnter) {
+        e.preventDefault();
+        submit();
+      } else if (e.key === 'Escape') {
+        resetForm();
       }
-      updateSubmitState();
+    });
+
+    // ─── Submit ────────────────────────────────────────────────────
+    submitBtn.addEventListener('click', submit);
+    $('clearBtn').addEventListener('click', resetForm);
+
+    function newId() {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID().replace(/-/g, '');
+      return (Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).slice(0, 32);
     }
 
-    // ─── Mode / Service Type ──────────────────────────────────────
-    document.querySelectorAll('[data-mode]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const newMode = btn.getAttribute('data-mode');
-        if (mode === newMode) return; // already selected
-        applyMode(newMode, false);
-      });
-    });
-
-    function applyMode(newMode, shouldReset) {
-      mode = newMode;
-      localStorage.setItem(MODE_KEY, mode);
-
-      // Update toggle buttons
-      document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b.getAttribute('data-mode') === mode));
-
-      // Show/hide conditional sections
-      const showVisit = mode === 'restaurant' || mode === 'both';
-      const showBags = mode === 'pantry' || mode === 'both';
-      document.getElementById('sectionVisit').classList.toggle('hidden', !showVisit);
-      document.getElementById('sectionBags').classList.toggle('hidden', !showBags);
-
-      // Reset only mode-specific data (NOT common fields)
-      if (!showVisit) {
-        guestData.visitType = '';
-        guestData.meals = 1;
-        guestData.guests = 1;
-        document.querySelectorAll('[data-visit]').forEach(b => b.classList.remove('selected'));
-        document.getElementById('takeawayCounter').classList.add('hidden');
-        document.getElementById('takeawayLabel').textContent = 'Taking Away';
-        document.getElementById('dineinCounter').classList.add('hidden');
-        document.getElementById('dineinLabel').textContent = 'Dining In';
-        document.getElementById('mealsValue').textContent = '1';
-        document.getElementById('guestsValue').textContent = '1';
-      }
-      if (!showBags) {
-        guestData.bags = 1;
-        document.getElementById('bagsValue').textContent = '1';
-      }
-
-      if (shouldReset) resetForm();
-      updateSubmitState();
-    }
-
-    // ─── Inline Guests Counter (Dining In) ────────────────────────
-    document.getElementById('guestsPlus').addEventListener('click', (e) => {
-      e.stopPropagation();
-      guestData.guests++;
-      document.getElementById('guestsValue').textContent = guestData.guests;
-    });
-
-    document.getElementById('guestsMinus').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (guestData.guests > 1) {
-        guestData.guests--;
-        document.getElementById('guestsValue').textContent = guestData.guests;
-      }
-    });
-
-    // ─── Inline Meals Counter (Taking Away) ───────────────────────
-    document.getElementById('mealsPlus').addEventListener('click', (e) => {
-      e.stopPropagation();
-      guestData.meals++;
-      document.getElementById('mealsValue').textContent = guestData.meals;
-    });
-
-    document.getElementById('mealsMinus').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (guestData.meals > 1) {
-        guestData.meals--;
-        document.getElementById('mealsValue').textContent = guestData.meals;
-      }
-    });
-
-    // ─── Bags Counter ─────────────────────────────────────────────
-    document.getElementById('bagsPlus').addEventListener('click', () => {
-      guestData.bags++;
-      document.getElementById('bagsValue').textContent = guestData.bags;
-    });
-
-    document.getElementById('bagsMinus').addEventListener('click', () => {
-      if (guestData.bags > 1) {
-        guestData.bags--;
-        document.getElementById('bagsValue').textContent = guestData.bags;
-      }
-    });
-
-    // ─── Children Counter ──────────────────────────────────────────
-    document.getElementById('childrenPlus').addEventListener('click', () => {
-      guestData.children++;
-      document.getElementById('childrenValue').textContent = guestData.children;
-    });
-
-    document.getElementById('childrenMinus').addEventListener('click', () => {
-      if (guestData.children > 0) {
-        guestData.children--;
-        document.getElementById('childrenValue').textContent = guestData.children;
-      }
-    });
-
-    // ─── Zip Code buttons ─────────────────────────────────────────
-    document.querySelectorAll('[data-zip]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const zip = btn.getAttribute('data-zip');
-        if (zip === 'other') {
-          document.getElementById('otherZipRow').classList.add('show');
-          document.getElementById('otherZipInput').focus();
-          return;
-        }
-        document.getElementById('otherZipRow').classList.remove('show');
-        document.getElementById('otherZipInput').value = '';
-        if (btn.classList.contains('selected')) {
-          btn.classList.remove('selected');
-          guestData.zipCode = '';
-        } else {
-          selectInGroup('[data-zip]', btn);
-          guestData.zipCode = zip;
-        }
-        updateSubmitState();
-      });
-    });
-
-    document.getElementById('otherZipOk').addEventListener('click', () => {
-      const val = document.getElementById('otherZipInput').value.trim();
-      if (val.length >= 3) {
-        document.querySelectorAll('[data-zip]').forEach((b) => b.classList.remove('selected'));
-        document.querySelector('[data-zip="other"]').classList.add('selected');
-        guestData.zipCode = val;
-        updateSubmitState();
-      }
-    });
-
-    document.getElementById('otherZipInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') document.getElementById('otherZipOk').click();
-    });
-
-    // ─── Visit Type buttons ───────────────────────────────────────
-    document.querySelectorAll('[data-visit]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (btn.classList.contains('selected')) {
-          btn.classList.remove('selected');
-          guestData.visitType = '';
-        } else {
-          selectInGroup('[data-visit]', btn);
-          guestData.visitType = btn.getAttribute('data-visit');
-        }
-
-        const isDineIn = guestData.visitType === 'Dining In';
-        const isTakeaway = guestData.visitType === 'Taking Away';
-
-        document.getElementById('dineinCounter').classList.toggle('hidden', !isDineIn);
-        document.getElementById('dineinLabel').textContent = isDineIn ? 'Guests:' : 'Dining In';
-        if (!isDineIn) {
-          guestData.guests = 1;
-          document.getElementById('guestsValue').textContent = '1';
-        }
-
-        document.getElementById('takeawayCounter').classList.toggle('hidden', !isTakeaway);
-        document.getElementById('takeawayLabel').textContent = isTakeaway ? 'Meals:' : 'Taking Away';
-        if (!isTakeaway) {
-          guestData.meals = 1;
-          document.getElementById('mealsValue').textContent = '1';
-        }
-
-        updateSubmitState();
-      });
-    });
-
-    // ─── Age Range buttons ────────────────────────────────────────
-    document.querySelectorAll('[data-age]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (btn.classList.contains('selected')) {
-          btn.classList.remove('selected');
-          guestData.ageRange = '';
-        } else {
-          selectInGroup('[data-age]', btn);
-          guestData.ageRange = btn.getAttribute('data-age');
-        }
-        updateSubmitState();
-      });
-    });
-
-    // ─── First Visit toggle ──────────────────────────────────────
-    document.getElementById('firstVisitBtn').addEventListener('click', () => {
-      guestData.firstVisit = !guestData.firstVisit;
-      document.getElementById('firstVisitBtn').classList.toggle('selected', guestData.firstVisit);
-    });
-
-    // ─── Submit ───────────────────────────────────────────────────
-    submitBtn.addEventListener('click', () => {
+    function submit() {
       if (!isReady()) return;
+      hideAutocomplete();
 
-      const rawName = nameInput.value.trim();
-      guestData.name = rawName || 'Anonymous Guest';
-
+      const name = nameInput.value.trim() || 'Anonymous Guest';
       const entry = {
+        id: newId(),
         mode: mode,
-        name: guestData.name,
-        zipCode: guestData.zipCode,
-        ageRange: guestData.ageRange,
-        children: guestData.children,
-        firstVisit: guestData.firstVisit,
+        name: name,
+        ageRange: form.ageRange,
+        children: form.kids,
+        firstVisit: form.firstVisit,
         timestamp: new Date().toISOString(),
+        sendAfter: Date.now() + UNDO_MS,
       };
-
-      let totalPeople = 1;
-
-      if (mode === 'restaurant' || mode === 'both') {
-        entry.visitType = guestData.visitType;
-        if (guestData.visitType === 'Dining In') {
-          entry.meals = guestData.guests + guestData.children;
-          totalPeople = guestData.guests + guestData.children;
-        } else {
-          entry.meals = guestData.meals + guestData.children;
-          totalPeople = guestData.meals + guestData.children;
-        }
-      } else {
-        // Pantry mode — children still count as people
-        totalPeople = 1 + guestData.children;
+      if (hasMeals()) {
+        entry.visitType = form.visitType;
+        entry.meals = totalMeals(); // includes kids' meals, as before
       }
+      if (hasBags()) entry.bags = form.bags;
 
-      if (mode === 'pantry' || mode === 'both') {
-        entry.bags = guestData.bags;
-      }
+      rememberGuest(name, form.ageRange);
+      addToQueue(entry);
+      updateCount();
 
-      // Save to guest history for autocomplete
-      saveGuestToHistory(guestData.name, guestData.zipCode);
-
-      localCount += totalPeople;
-      saveLocalCount();
-      updateCountDisplay();
-
-      // Flash green
-      const flash = document.getElementById('flash');
+      const flash = $('flash');
       flash.classList.remove('show');
       void flash.offsetWidth;
       flash.classList.add('show');
 
-      addToQueue(entry);
-      processQueue();
+      const what = [];
+      if (entry.meals != null) what.push(plural(entry.meals, 'meal'));
+      if (entry.bags != null) what.push(plural(entry.bags, 'bag'));
+      showToast('✓ ' + name + (what.length ? ' — ' + what.join(', ') : ''), entry.id);
+
       resetForm();
-    });
-
-    // ─── Helpers ──────────────────────────────────────────────────
-    function selectInGroup(selector, activeBtn) {
-      document.querySelectorAll(selector).forEach((b) => b.classList.remove('selected'));
-      activeBtn.classList.add('selected');
-    }
-
-    // ZIP code and age range are optional in every mode. A service mode is
-    // required, and Dining In / Taking Away is required for Restaurant and Both.
-    function isReady() {
-      if (!mode) return false;
-      if ((mode === 'restaurant' || mode === 'both') && !guestData.visitType) return false;
-      return true;
-    }
-
-    function updateSubmitState() {
-      if (isReady()) {
-        submitBtn.classList.add('ready');
-        submitBtn.disabled = false;
-      } else {
-        submitBtn.classList.remove('ready');
-        submitBtn.disabled = true;
-      }
+      setTimeout(processQueue, UNDO_MS + 100);
     }
 
     function resetForm() {
-      guestData = { name: '', zipCode: '', visitType: '', ageRange: '', meals: 1, guests: 1, bags: 1, children: 0, firstVisit: false };
+      form = blankForm();
       nameInput.value = '';
-      document.querySelectorAll('.btn.selected').forEach((b) => b.classList.remove('selected'));
-      document.getElementById('firstVisitBtn').classList.remove('selected');
-      document.getElementById('otherZipRow').classList.remove('show');
-      document.getElementById('otherZipInput').value = '';
-      document.getElementById('mealsValue').textContent = '1';
-      document.getElementById('guestsValue').textContent = '1';
-      document.getElementById('takeawayCounter').classList.add('hidden');
-      document.getElementById('takeawayLabel').textContent = 'Taking Away';
-      document.getElementById('dineinCounter').classList.add('hidden');
-      document.getElementById('dineinLabel').textContent = 'Dining In';
-      document.getElementById('bagsValue').textContent = '1';
-      document.getElementById('childrenValue').textContent = '0';
-      // Keep mode-specific sections visible (don't hide them)
-      // Reset visit type selection within visible sections
       hideAutocomplete();
-      updateSubmitState();
-      nameInput.focus();
+      render();
+      // Laptop: ready to type the next name. Phones: don't pop the keyboard up every time.
+      if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) nameInput.focus();
     }
 
-    // ─── Offline Queue ────────────────────────────────────────────
-    function getQueue() {
-      try {
-        return JSON.parse(localStorage.getItem(QUEUE_KEY)) || [];
-      } catch {
-        return [];
-      }
+    // ─── Toast + Undo ──────────────────────────────────────────────
+    let toastTimer = null;
+    let toastEntryId = null;
+
+    function showToast(text, entryId) {
+      $('toastText').textContent = text;
+      toastEntryId = entryId;
+      $('undoBtn').style.display = entryId ? '' : 'none';
+      $('toast').classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(hideToast, entryId ? UNDO_MS : 2500);
+    }
+    function hideToast() {
+      $('toast').classList.remove('show');
+      toastEntryId = null;
     }
 
-    function saveQueue(queue) {
-      localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-      updateQueueDisplay();
-    }
-
-    function addToQueue(entry) {
+    $('undoBtn').addEventListener('click', () => {
+      if (!toastEntryId) return;
       const queue = getQueue();
-      queue.push(entry);
-      saveQueue(queue);
-    }
+      const i = queue.findIndex((e) => e.id === toastEntryId);
+      if (i >= 0 && !queue[i].sending) {
+        queue.splice(i, 1);
+        saveQueue(queue);
+        updateCount();
+        showToast('Check-in undone', null);
+      } else {
+        showToast('Already sent. Fix it in the Google Sheet.', null);
+      }
+    });
+
+    // ─── Offline queue ─────────────────────────────────────────────
+    function getQueue() { const q = load(QUEUE_KEY, []); return Array.isArray(q) ? q : []; }
+    function saveQueue(queue) { save(QUEUE_KEY, queue); updateQueueDisplay(); }
+    function addToQueue(entry) { const q = getQueue(); q.push(entry); saveQueue(q); }
 
     function updateQueueDisplay() {
-      const queue = getQueue();
-      const el = document.getElementById('queueCount');
-      if (queue.length > 0) {
-        el.textContent = queue.length + ' queued';
-        el.classList.add('show');
+      const cutoff = Date.now() - STUCK_MS;
+      const stuck = getQueue().filter((e) => (e.sendAfter || Date.parse(e.timestamp) || 0) < cutoff).length;
+      const banner = $('syncBanner');
+      if (stuck > 0 && navigator.onLine) {
+        banner.textContent = stuck + ' check-in(s) waiting to send. They’re saved on this device and will keep retrying.';
+        banner.classList.add('show');
       } else {
-        el.classList.remove('show');
+        banner.classList.remove('show');
       }
+    }
+
+    function markSending(id, value) {
+      const q = getQueue();
+      const e = q.find((x) => x.id === id);
+      if (e) { e.sending = value; save(QUEUE_KEY, q); }
     }
 
     let processing = false;
+    let retryDelay = 5000;
+    let retryTimer = null;
+
+    function scheduleRetry() {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(processQueue, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 60000);
+    }
 
     async function processQueue() {
-      if (!navigator.onLine || processing) return;
+      if (processing || redirecting) return;
+      if (!navigator.onLine) { updateQueueDisplay(); return; }
       processing = true;
-
+      let sentAny = false;
       try {
-        let queue = getQueue();
+        while (true) {
+          const entry = getQueue()[0];
+          if (!entry) break;
+          if (entry.sendAfter && entry.sendAfter > Date.now()) {
+            // Still inside its Undo window; come back when it's ready.
+            setTimeout(processQueue, entry.sendAfter - Date.now() + 100);
+            break;
+          }
+          // Older versions of this page didn't give entries an id.
+          if (!entry.id) {
+            const q = getQueue();
+            q[0].id = newId();
+            save(QUEUE_KEY, q);
+            entry.id = q[0].id;
+          }
+          // Once it's on its way, Undo can't take it back.
+          markSending(entry.id, true);
 
-        while (queue.length > 0) {
-          const entry = queue[0];
+          let endpoint = '/api/checkin';
+          if (entry.mode === 'pantry') endpoint = '/api/checkin/pantry';
+          else if (entry.mode === 'both') endpoint = '/api/checkin/both';
+
+          const body = Object.assign({}, entry);
+          delete body.sendAfter; delete body.sending; delete body.zipCode;
+
+          let res;
           try {
-            let endpoint = '/api/checkin';
-            if (entry.mode === 'pantry') endpoint = '/api/checkin/pantry';
-            else if (entry.mode === 'both') endpoint = '/api/checkin/both';
-
-            const res = await fetch(endpoint, {
+            res = await fetch(endpoint, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               credentials: 'same-origin',
-              body: JSON.stringify(entry),
+              body: JSON.stringify(body),
             });
-            if (handleAuthFailure(res)) break;
-            if (res.ok) {
-              queue.shift();
-              saveQueue(queue);
-            } else {
-              break;
-            }
           } catch {
+            scheduleRetry(); // network trouble: keep it, try again soon
+            break;
+          }
+          if (handleAuthFailure(res)) break;
+
+          const current = getQueue();
+          const idx = current.findIndex((e) => e.id === entry.id);
+          if (res.ok) {
+            if (idx >= 0) current.splice(idx, 1);
+            saveQueue(current);
+            setServerCount(serverCount() + peopleFor(entry)); // until the next refresh
+            sentAny = true;
+            retryDelay = 5000;
+          } else if (res.status >= 400 && res.status < 500) {
+            // The server will never accept this one; set it aside so it
+            // doesn't hold up every check-in behind it.
+            if (idx >= 0) current.splice(idx, 1);
+            saveQueue(current);
+            const failed = load(FAILED_KEY, []);
+            failed.push(Object.assign({}, body, { status: res.status }));
+            save(FAILED_KEY, failed.slice(-50));
+          } else {
+            scheduleRetry(); // sheet/server trouble: retry, waiting longer each time
             break;
           }
         }
       } finally {
         processing = false;
+        updateQueueDisplay();
+        updateCount();
       }
+      if (sentAny) refreshServerCount();
     }
 
-    setInterval(processQueue, 10000);
-
-    // ─── Guest Count ──────────────────────────────────────────────
-    function todayStr() {
-      return new Date().toISOString().split('T')[0];
+    // ─── Online / offline ──────────────────────────────────────────
+    function setOnline() {
+      $('offlineBanner').classList.toggle('show', !navigator.onLine);
+      updateQueueDisplay();
     }
+    window.addEventListener('online', () => { setOnline(); retryDelay = 5000; processQueue(); refreshServerCount(); });
+    window.addEventListener('offline', setOnline);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') { processQueue(); refreshServerCount(); }
+    });
 
-    function loadLocalCount() {
-      const savedDate = localStorage.getItem(COUNT_DATE_KEY);
-      if (savedDate === todayStr()) {
-        return parseInt(localStorage.getItem(COUNT_KEY) || '0', 10);
-      }
-      localStorage.setItem(COUNT_KEY, '0');
-      localStorage.setItem(COUNT_DATE_KEY, todayStr());
-      return 0;
-    }
-
-    function saveLocalCount() {
-      localStorage.setItem(COUNT_KEY, String(localCount));
-      localStorage.setItem(COUNT_DATE_KEY, todayStr());
-    }
-
-    function updateCountDisplay() {
-      document.getElementById('guestCount').textContent = localCount;
-    }
-
-    async function fetchServerCount() {
-      try {
-        const res = await fetch('/api/checkin/count', { credentials: 'same-origin' });
-        if (handleAuthFailure(res)) return;
-        if (res.ok) {
-          const data = await res.json();
-          if (data.count > localCount) {
-            localCount = data.count;
-            saveLocalCount();
-            updateCountDisplay();
-          }
-        }
-      } catch {}
-    }
+    // ─── Init ──────────────────────────────────────────────────────
+    setMode(mode);
+    setOnline();
+    updateCount();
+    refreshServerCount();
+    fetchGuestHistory();
+    processQueue();
+    setInterval(processQueue, 15000);
+    setInterval(refreshServerCount, COUNT_REFRESH_MS);
+  })();
   </script>
 </body>
 </html>

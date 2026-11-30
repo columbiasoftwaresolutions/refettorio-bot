@@ -37,20 +37,6 @@ const HEADERS = {
   ],
 };
 
-// ARRAYFORMULA-based monthly summary rows
-function monthlySummaryFormulas(sheetsId) {
-  return [
-    [
-      '=TEXT(DATEVALUE("1/"&ROW()-1&"/"&YEAR(TODAY())),"MMMM YYYY")',
-      "=SUMPRODUCT((TEXT(DATEVALUE('Daily Log'!A2:A1000),\"YYYY-MM\")=TEXT(DATE(YEAR(TODAY()),ROW()-1,1),\"YYYY-MM\"))*IF(ISNUMBER('Daily Log'!E2:E1000),'Daily Log'!E2:E1000,0))",
-      "=SUMPRODUCT((TEXT(DATEVALUE('Food Rescue'!A2:A1000),\"YYYY-MM\")=TEXT(DATE(YEAR(TODAY()),ROW()-1,1),\"YYYY-MM\"))*IF(ISNUMBER('Food Rescue'!C2:C1000),'Food Rescue'!C2:C1000,0))",
-      "=SUMPRODUCT((TEXT(DATEVALUE('Food Rescue'!A2:A1000),\"YYYY-MM\")=TEXT(DATE(YEAR(TODAY()),ROW()-1,1),\"YYYY-MM\"))*IF(ISNUMBER('Food Rescue'!D2:D1000),'Food Rescue'!D2:D1000,0))",
-      "=SUMPRODUCT((TEXT(DATEVALUE('Daily Log'!A2:A1000),\"YYYY-MM\")=TEXT(DATE(YEAR(TODAY()),ROW()-1,1),\"YYYY-MM\"))*IF(ISNUMBER('Daily Log'!I2:I1000),'Daily Log'!I2:I1000,0))",
-      "=SUMPRODUCT((TEXT(DATEVALUE('Daily Log'!A2:A1000),\"YYYY-MM\")=TEXT(DATE(YEAR(TODAY()),ROW()-1,1),\"YYYY-MM\"))*IF(ISNUMBER('Daily Log'!K2:K1000),'Daily Log'!K2:K1000,0))",
-    ],
-  ];
-}
-
 // Format a date/ISO string to readable "4/23/2026 2:30 PM" (Eastern Time)
 function formatTimestamp(isoOrDate) {
   const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
@@ -72,10 +58,28 @@ function getAuth(serviceAccount) {
   });
 }
 
+// Reuse one authenticated client per service account instead of re-authenticating
+// on every request (warm serverless instances and long-running servers both benefit).
+const clientCache = new Map();
+
 async function getSheetsClient(serviceAccount) {
-  const auth = getAuth(serviceAccount);
-  const authClient = await auth.getClient();
-  return google.sheets({ version: 'v4', auth: authClient });
+  const key = (serviceAccount && serviceAccount.client_email) || 'default';
+  if (!clientCache.has(key)) {
+    const promise = getAuth(serviceAccount).getClient()
+      .then((authClient) => google.sheets({ version: 'v4', auth: authClient }));
+    // Don't cache a failed sign-in; try again next time.
+    promise.catch(() => clientCache.delete(key));
+    clientCache.set(key, promise);
+  }
+  return clientCache.get(key);
+}
+
+// Rows are written with USER_ENTERED so numbers and dates are typed correctly,
+// which also means text starting with = + - @ would run as a spreadsheet formula.
+// Free text from guests or WhatsApp is prefixed with ' so it is stored as text.
+function safeText(value) {
+  const str = value === undefined || value === null ? '' : String(value);
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
 }
 
 // Get existing sheet tab titles
@@ -193,7 +197,7 @@ async function appendFoodRescue(sheetsClient, spreadsheetId, parsed, loggedBy) {
   for (const source of fr.other_sources || []) {
     rows.push([
       parsed.date,
-      source.name || 'Unknown',
+      safeText(source.name || 'Unknown'),
       source.lbs ?? '',
       source.value_usd ?? '',
       loggedBy,
@@ -215,7 +219,7 @@ async function appendFoodRescue(sheetsClient, spreadsheetId, parsed, loggedBy) {
 // Append to the Raw Log tab
 async function appendRawLog(sheetsClient, spreadsheetId, { phoneNumber, rawMessage, parsedOk, notes }) {
   const timestamp = new Date().toISOString();
-  const row = [timestamp, phoneNumber, rawMessage, parsedOk ? 'Y' : 'N', notes || ''];
+  const row = [timestamp, safeText(phoneNumber), safeText(rawMessage), parsedOk ? 'Y' : 'N', safeText(notes || '')];
 
   await sheetsClient.spreadsheets.values.append({
     spreadsheetId,
@@ -246,16 +250,18 @@ async function logRaw(serviceAccount, spreadsheetId, { phoneNumber, rawMessage, 
   await appendRawLog(sheetsClient, spreadsheetId, { phoneNumber, rawMessage, parsedOk, notes });
 }
 
-// Guest Log row. ZIP code and age range are optional: missing values become an empty cell.
+// Guest Log row. Every field except the timestamp is optional; missing values
+// become an empty cell. The app no longer collects ZIP codes, but the column is
+// kept so existing sheets and reports line up.
 function guestLogRow({ name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp }) {
   const ts = formatTimestamp(timestamp || new Date());
-  return [ts, name || '', zipCode || '', visitType || '', ageRange || '', children || 0, meals ?? 1, firstVisit ? 'Yes' : ''];
+  return [ts, safeText(name || ''), safeText(zipCode || ''), visitType || '', ageRange || '', children || 0, meals ?? 1, firstVisit ? 'Yes' : ''];
 }
 
-// Pantry Guest Log row. ZIP code and age range are optional: missing values become an empty cell.
+// Pantry Guest Log row (same rules as the Guest Log).
 function pantryGuestLogRow({ name, zipCode, ageRange, children, bags, firstVisit, timestamp }) {
   const ts = formatTimestamp(timestamp || new Date());
-  return [ts, name || '', zipCode || '', ageRange || '', children || 0, bags ?? 1, firstVisit ? 'Yes' : ''];
+  return [ts, safeText(name || ''), safeText(zipCode || ''), ageRange || '', children || 0, bags ?? 1, firstVisit ? 'Yes' : ''];
 }
 
 // Append a restaurant guest check-in row
@@ -292,56 +298,89 @@ async function appendBothLogs(serviceAccount, spreadsheetId, { name, zipCode, vi
   await appendPantryGuestLog(serviceAccount, spreadsheetId, { name, zipCode, ageRange, children, bags, firstVisit, timestamp });
 }
 
-// Get today's guest count from the Guest Log tab
+function toCount(value, fallback) {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+// Today's guest count (Eastern Time), counted the same way as the check-in page:
+//   Restaurant / Both check-ins → the Meals column (meals already include kids)
+//   Pantry-only check-ins       → 1 + Children
+// A "Both" check-in writes one row to each tab with the same timestamp and name,
+// so pantry rows that match a Guest Log row are not counted twice.
+function countGuestsToday(guestRows, pantryRows, todayStr) {
+  // Sheets may re-display the timestamp (e.g. "11/30/2026 18:30:00"), so match the
+  // date at the start followed by anything that isn't another digit.
+  const isToday = (r) => r && typeof r[0] === 'string' && r[0].startsWith(todayStr) && !/\d/.test(r[0].charAt(todayStr.length));
+  let total = 0;
+  const restaurantKeys = new Set();
+  for (const r of (guestRows || []).slice(1).filter(isToday)) {
+    total += toCount(r[6], 1); // Meals
+    restaurantKeys.add(`${r[0]}|${r[1] || ''}`);
+  }
+  for (const r of (pantryRows || []).slice(1).filter(isToday)) {
+    if (restaurantKeys.has(`${r[0]}|${r[1] || ''}`)) continue;
+    total += 1 + toCount(r[4], 0); // 1 + Children
+  }
+  return total;
+}
+
+function todayEastern(now = new Date()) {
+  // "M/D/YYYY", matching the date part of formatTimestamp()
+  return now.toLocaleDateString('en-US', { timeZone: 'America/New_York' });
+}
+
 async function getGuestCountToday(serviceAccount, spreadsheetId) {
   const sheetsClient = await getSheetsClient(serviceAccount);
-  const now = new Date();
-  // Match today's date in "M/D/YYYY" format (Eastern Time)
-  const todayStr = now.toLocaleDateString('en-US', { timeZone: 'America/New_York' });
-
   try {
-    const response = await sheetsClient.spreadsheets.values.get({
+    const response = await sheetsClient.spreadsheets.values.batchGet({
       spreadsheetId,
-      range: `'${TABS.GUEST_LOG}'!A:A`,
+      ranges: [`'${TABS.GUEST_LOG}'!A:G`, `'${TABS.PANTRY_GUEST_LOG}'!A:E`],
     });
-    const rows = response.data.values || [];
-    // Count rows where timestamp starts with today's date (skip header)
-    return rows.slice(1).filter((r) => r[0] && r[0].startsWith(todayStr)).length;
+    const [guest, pantry] = response.data.valueRanges || [];
+    return countGuestsToday(guest && guest.values, pantry && pantry.values, todayEastern());
   } catch {
     return 0;
   }
 }
 
-// Build unique guest names + most recent zip codes from Guest Log rows
-// ([Name, Zip Code], header first). ZIP is optional, so a later visit with no
-// ZIP keeps the last ZIP we did have for that guest.
+const AGE_RANGES = ['Under 18', '18-59', '60+'];
+
+// Unique guest names with their most recent age range, for autocomplete.
+// Takes [Name, Age Range] rows (no header). A visit where age was skipped keeps
+// the last age we did have for that guest.
 function buildGuestHistory(rows) {
-  const guests = {};
-  for (const row of (rows || []).slice(1)) {
-    const name = String(row[0] || '').trim();
-    const zip = String(row[1] || '').trim();
-    if (name && name !== 'Anonymous Guest') {
-      const key = name.toLowerCase();
-      const previousZip = guests[key] ? guests[key].zipCode : '';
-      guests[key] = { name, zipCode: zip || previousZip };
-    }
+  const guests = new Map();
+  for (const row of rows || []) {
+    const name = String((row && row[0]) || '').trim();
+    if (!name || name === 'Anonymous Guest') continue;
+    const age = String((row && row[1]) || '').trim();
+    const key = name.toLowerCase();
+    const previous = guests.get(key);
+    guests.delete(key); // re-insert so the most recent visitors come last
+    guests.set(key, { name, ageRange: AGE_RANGES.includes(age) ? age : (previous ? previous.ageRange : '') });
   }
-  return Object.values(guests);
+  return [...guests.values()];
 }
 
-// Get unique guest names + zip codes from Guest Log (for autocomplete)
+// Names from both the Guest Log and the Pantry Guest Log (for autocomplete).
 async function getGuestHistory(serviceAccount, spreadsheetId) {
   const sheetsClient = await getSheetsClient(serviceAccount);
 
   try {
-    const response = await sheetsClient.spreadsheets.values.get({
+    const response = await sheetsClient.spreadsheets.values.batchGet({
       spreadsheetId,
-      range: `'${TABS.GUEST_LOG}'!B:C`, // Name, Zip Code columns
+      ranges: [`'${TABS.PANTRY_GUEST_LOG}'!B:D`, `'${TABS.GUEST_LOG}'!B:E`],
     });
-    return buildGuestHistory(response.data.values);
+    const [pantry, guest] = response.data.valueRanges || [];
+    const rows = [
+      ...((pantry && pantry.values) || []).slice(1).map((r) => [r[0], r[2]]), // Name, Age Range
+      ...((guest && guest.values) || []).slice(1).map((r) => [r[0], r[3]]),   // Name, Age Range
+    ];
+    return buildGuestHistory(rows);
   } catch {
     return [];
   }
 }
 
-module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, guestLogRow, pantryGuestLogRow, TABS };
+module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, countGuestsToday, todayEastern, guestLogRow, pantryGuestLogRow, safeText, formatTimestamp, TABS };

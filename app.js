@@ -28,17 +28,122 @@ function safeError(err) {
   return out;
 }
 
-// ZIP code and age range are optional in every service mode: missing, null or
-// blank values are stored as an empty cell.
+const AGE_RANGES = ['Under 18', '18-59', '60+'];
+const VISIT_TYPES = ['Dining In', 'Taking Away'];
+const MAX_NAME_LENGTH = 80;
+const MAX_BACKDATE_MS = 30 * 24 * 60 * 60 * 1000; // offline queue can hold entries for a while
+const MAX_FUTURE_MS = 10 * 60 * 1000;             // allow for a tablet clock that's a bit fast
+
 function optionalString(value) {
   if (value === undefined || value === null) return '';
   return String(value).trim();
+}
+
+function oneOf(value, allowed) {
+  const str = optionalString(value);
+  return allowed.includes(str) ? str : '';
+}
+
+function clampInt(value, { min, max, fallback }) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+// Use the tablet's timestamp (so check-ins queued offline keep their real time),
+// but only if it is a real date within a sensible window; otherwise use now.
+function checkinTimestamp(value, now = Date.now()) {
+  const t = typeof value === 'string' || typeof value === 'number' ? new Date(value).getTime() : NaN;
+  if (!Number.isFinite(t) || t > now + MAX_FUTURE_MS || t < now - MAX_BACKDATE_MS) {
+    return new Date(now).toISOString();
+  }
+  return new Date(t).toISOString();
+}
+
+// Every check-in field is optional. Unknown or out-of-range values are dropped
+// or clamped rather than rejected, so a tablet's offline queue never gets stuck
+// on one bad entry. ZIP codes are no longer collected.
+function normalizeCheckin(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  return {
+    name: optionalString(b.name).slice(0, MAX_NAME_LENGTH),
+    zipCode: '',
+    visitType: oneOf(b.visitType, VISIT_TYPES),
+    ageRange: oneOf(b.ageRange, AGE_RANGES),
+    children: clampInt(b.children, { min: 0, max: 30, fallback: 0 }),
+    meals: clampInt(b.meals, { min: 0, max: 200, fallback: 1 }),
+    bags: clampInt(b.bags, { min: 0, max: 30, fallback: 1 }),
+    firstVisit: b.firstVisit === true || b.firstVisit === 'true',
+    timestamp: checkinTimestamp(b.timestamp),
+  };
+}
+
+// Remembers check-in IDs the tablet sent so a retry (e.g. the response was lost
+// on bad wifi) doesn't write a second row. Best-effort: per server instance.
+function createDedupe(limit = 5000) {
+  const done = new Set();
+  const inFlight = new Map();
+  return async function once(id, work) {
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) return work();
+    if (done.has(id)) return 'duplicate';
+    if (inFlight.has(id)) return inFlight.get(id);
+    const p = (async () => {
+      const result = await work();
+      done.add(id);
+      if (done.size > limit) done.delete(done.values().next().value);
+      return result;
+    })();
+    inFlight.set(id, p);
+    try {
+      return await p;
+    } finally {
+      inFlight.delete(id);
+    }
+  };
+}
+
+function securityHeaders(req, res, next) {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'same-origin',
+    'Content-Security-Policy': "frame-ancestors 'none'",
+  });
+  next();
+}
+
+// "whatsapp:+12125551234" → "whatsapp:+1•••••1234" for logs
+function maskPhone(from) {
+  return String(from || 'unknown').replace(/\d(?=\d{4})/g, '•');
+}
+
+// Optional: verify the webhook request really came from Twilio.
+function createTwilioCheck({ authToken, enabled, webhookUrl }, log) {
+  if (!enabled) return (req, res, next) => next();
+  if (!authToken) {
+    log.error('❌ TWILIO_VALIDATE_SIGNATURE is on but TWILIO_AUTH_TOKEN is missing; rejecting webhook calls.');
+  }
+  const twilio = require('twilio');
+  return (req, res, next) => {
+    const url = webhookUrl || `${req.get('x-forwarded-proto') || req.protocol}://${req.get('host')}${req.originalUrl}`;
+    const ok = authToken && twilio.validateRequest(authToken, req.get('x-twilio-signature') || '', url, req.body || {});
+    if (!ok) {
+      log.warn('[webhook] rejected request with an invalid Twilio signature');
+      return res.status(403).type('text/plain').send('Forbidden');
+    }
+    next();
+  };
 }
 
 function createApp({ config, sheets, parseMessage, authConfig, log = console }) {
   const app = express();
   const pending = new Map();
   const loginLimiter = createLoginLimiter();
+  const once = createDedupe();
+  const twilioCheck = createTwilioCheck(config.twilio || {}, log);
+
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
 
   const staffApi = requireStaffApi(authConfig);
   const staffPage = requireStaffPage(authConfig);
@@ -121,74 +226,30 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
     next();
   });
 
-  // API: submit a restaurant guest check-in
-  app.post('/api/checkin', async (req, res) => {
-    const { name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp } = req.body || {};
+  // Check-in submit endpoints. Restaurant, Pantry and Both share the same
+  // fields; every field is optional.
+  const submitRoutes = [
+    ['/api/checkin', 'restaurant', 'appendGuestLog', 'Guest check-in error:'],
+    ['/api/checkin/pantry', 'pantry', 'appendPantryGuestLog', 'Pantry check-in error:'],
+    ['/api/checkin/both', 'restaurant+pantry', 'appendBothLogs', 'Both check-in error:'],
+  ];
 
-    try {
-      await sheets.appendGuestLog(config.sheets.serviceAccount, config.sheets.id, {
-        name: name || '',
-        zipCode: optionalString(zipCode),
-        visitType: visitType || '',
-        ageRange: optionalString(ageRange),
-        children: children || 0,
-        meals: meals ?? 1,
-        firstVisit: firstVisit || false,
-        timestamp: timestamp || new Date().toISOString(),
-      });
-      log.log('[checkin] restaurant check-in saved');
-      res.json({ ok: true });
-    } catch (err) {
-      log.error('Guest check-in error:', safeError(err));
-      res.status(500).json({ ok: false, error: 'Failed to write to sheet' });
-    }
-  });
-
-  // API: submit a pantry guest check-in
-  app.post('/api/checkin/pantry', async (req, res) => {
-    const { name, zipCode, ageRange, children, bags, firstVisit, timestamp } = req.body || {};
-
-    try {
-      await sheets.appendPantryGuestLog(config.sheets.serviceAccount, config.sheets.id, {
-        name: name || '',
-        zipCode: optionalString(zipCode),
-        ageRange: optionalString(ageRange),
-        children: children || 0,
-        bags: bags ?? 1,
-        firstVisit: firstVisit || false,
-        timestamp: timestamp || new Date().toISOString(),
-      });
-      log.log('[checkin] pantry check-in saved');
-      res.json({ ok: true });
-    } catch (err) {
-      log.error('Pantry check-in error:', safeError(err));
-      res.status(500).json({ ok: false, error: 'Failed to write to sheet' });
-    }
-  });
-
-  // API: submit a both (restaurant + pantry) guest check-in
-  app.post('/api/checkin/both', async (req, res) => {
-    const { name, zipCode, visitType, ageRange, children, meals, bags, firstVisit, timestamp } = req.body || {};
-
-    try {
-      await sheets.appendBothLogs(config.sheets.serviceAccount, config.sheets.id, {
-        name: name || '',
-        zipCode: optionalString(zipCode),
-        visitType: visitType || '',
-        ageRange: optionalString(ageRange),
-        children: children || 0,
-        meals: meals ?? 1,
-        bags: bags ?? 1,
-        firstVisit: firstVisit || false,
-        timestamp: timestamp || new Date().toISOString(),
-      });
-      log.log('[checkin] restaurant+pantry check-in saved');
-      res.json({ ok: true });
-    } catch (err) {
-      log.error('Both check-in error:', safeError(err));
-      res.status(500).json({ ok: false, error: 'Failed to write to sheet' });
-    }
-  });
+  for (const [route, label, writer, errorLabel] of submitRoutes) {
+    app.post(route, async (req, res) => {
+      const entry = normalizeCheckin(req.body);
+      const id = req.body && req.body.id;
+      try {
+        const result = await once(id, () => sheets[writer](config.sheets.serviceAccount, config.sheets.id, entry));
+        log.log(result === 'duplicate'
+          ? `[checkin] ${label} check-in already saved (retry ignored)`
+          : `[checkin] ${label} check-in saved`);
+        res.json({ ok: true });
+      } catch (err) {
+        log.error(errorLabel, safeError(err));
+        res.status(500).json({ ok: false, error: 'Failed to write to sheet' });
+      }
+    });
+  }
 
   // API: get guest history for autocomplete
   app.get('/api/checkin/guests', async (req, res) => {
@@ -215,11 +276,12 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
 
   // ─── Twilio webhook (WhatsApp meal-logging bot) ────────────────────────────
 
-  app.post('/webhook', async (req, res) => {
-    const rawMessage = (req.body.Body || '').trim();
-    const from = req.body.From || 'unknown';
+  app.post('/webhook', twilioCheck, async (req, res) => {
+    const body = req.body || {};
+    const rawMessage = String(body.Body || '').trim();
+    const from = String(body.From || 'unknown');
 
-    log.log(`[${new Date().toISOString()}] Message from ${from}: ${rawMessage}`);
+    log.log(`[webhook] message from ${maskPhone(from)} (${rawMessage.length} chars)`);
 
     // Always respond with TwiML
     const twiml = (msg) =>
@@ -246,7 +308,7 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
         try {
           await sheets.logService(config.sheets.serviceAccount, config.sheets.id, pendingEntry.parsed, from);
         } catch (err) {
-          log.error('Sheets error:', err);
+          log.error('Sheets error:', safeError(err));
           return twiml(
             "I understood your message, but had trouble saving it to the spreadsheet. Please try again in a moment."
           );
@@ -261,7 +323,7 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
           rawMessage: pendingEntry.rawMessage,
           parsedOk: false,
           notes: 'Cancelled by user',
-        }).catch((e) => log.error('Failed to write raw log:', e));
+        }).catch((e) => log.error('Failed to write raw log:', safeError(e)));
         return twiml('❌ Cancelled. Send a new message whenever you\'re ready.');
       } else {
         // Neither 0 nor 1 — treat as a new message, discard old pending
@@ -276,13 +338,13 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
       parsed = await parseMessage(rawMessage, config.anthropic.apiKey);
       parsed.logged_by = from;
     } catch (err) {
-      log.error('Parser error:', err);
+      log.error('Parser error:', safeError(err));
       await sheets.logRaw(config.sheets.serviceAccount, config.sheets.id, {
         phoneNumber: from,
         rawMessage,
         parsedOk: false,
         notes: `Parser error: ${err.message}`,
-      }).catch((e) => log.error('Failed to write raw log:', e));
+      }).catch((e) => log.error('Failed to write raw log:', safeError(e)));
 
       return twiml(
         "Sorry, I had trouble reading that message. Please try again, or contact your admin if this keeps happening."
@@ -298,7 +360,7 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
         notes: parsed.clarification_needed || '',
       });
     } catch (err) {
-      log.error('Raw log error:', err);
+      log.error('Raw log error:', safeError(err));
     }
 
     // Ask for clarification if needed
@@ -364,4 +426,4 @@ function escapeXml(str) {
     .replace(/'/g, '&apos;');
 }
 
-module.exports = { createApp, buildSummary, escapeXml, safeError, optionalString };
+module.exports = { createApp, buildSummary, escapeXml, safeError, optionalString, normalizeCheckin, checkinTimestamp, maskPhone };

@@ -119,6 +119,7 @@ This is the most involved step. Do it first.
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Paste the entire contents of the `.json` file from Step 1B |
 | `SESSION_SECRET` | Output of `npm run gen-session-secret` (signs staff sign-in cookies for the check-in app) |
 | `STAFF_USERS` | Staff accounts for the check-in app, from `npm run hash-password` — see README-checkin.md → "Staff sign-in" |
+| `TWILIO_VALIDATE_SIGNATURE` | Optional, recommended: `true` rejects webhook calls not signed by Twilio. After turning it on, send a test WhatsApp message. If it gets no reply and the logs show `invalid Twilio signature`, set `TWILIO_WEBHOOK_URL` to the exact webhook URL from Step 5 |
 
 For `GOOGLE_SERVICE_ACCOUNT_JSON`: open the `.json` file, select all, copy, paste as the value. Railway handles multi-line values fine.
 

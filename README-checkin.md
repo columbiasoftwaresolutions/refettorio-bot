@@ -1,99 +1,95 @@
-# Refettorio Harlem — Guest Check-In App (Phase 2)
+# Refettorio Harlem — Guest Check-In App
 
-A tablet app for the front door. A signed-in staff member or volunteer checks in each guest as they walk in — name, zip code, dining in or takeaway, and age range. Name, zip code and age range are optional in every service mode. Each check-in takes under 15 seconds.
+A check-in screen for the front door, for pantry days and dinner nights. It works on a laptop (e.g. MacBook Air), iPhone and Android phones or tablets, and several devices can be used at once.
 
-The data goes to the same Google Sheet used by the WhatsApp bot, in a new "Guest Log" tab.
+A signed-in staff member or volunteer checks in each guest. **Every field is optional**, so in a rush it's just: name → age → meal count → **Check In** (or press **Enter**). The data goes to the same Google Sheet used by the WhatsApp bot.
 
 ---
 
-## Setup (5 steps)
+## Setup
 
-### Step 1 — Make sure Phase 1 is working
+### Step 1 — Make sure the server is running
 
-The check-in app runs on the same server as the WhatsApp bot. If the bot is already deployed on Railway, you're good — skip to Step 3.
+The check-in app runs on the same server as the WhatsApp bot (Vercel). If the bot is deployed, you're good.
 
-If not, follow the main README to get the bot running first.
+### Step 2 — Guest Log tabs
 
-### Step 2 — Create the Guest Log tab
+The server creates the "Guest Log" and "Pantry Guest Log" tabs automatically on startup.
 
-The server creates the "Guest Log" tab automatically on startup. Just restart the server (or redeploy on Railway) and the tab will appear in your Google Sheet.
+### Step 3 — Set up staff sign-in
 
-### Step 2b — Set up staff sign-in
+The check-in page needs a staff sign-in (see **Staff sign-in** below). Set `SESSION_SECRET` and `STAFF_USERS` before opening the app, or the page will say "Staff sign-in has not been set up".
 
-The check-in page and its APIs require a staff sign-in (see **Staff sign-in** below). Set `SESSION_SECRET` and `STAFF_USERS` before opening the app on the tablet, or the page will show "Staff sign-in has not been set up".
+### Step 4 — Open the app on each device
 
-### Step 3 — Open the app on the tablet
+Go to `https://YOUR-APP-URL/checkin`, sign in, and bookmark it.
 
-On the tablet's Chrome browser, go to:
-
-```
-https://YOUR-RAILWAY-URL.railway.app/checkin
-```
-
-Replace `YOUR-RAILWAY-URL` with your actual Railway URL.
-
-You'll be sent to the sign-in page first. Sign in with a staff account and you'll land on the check-in screen. Bookmark this page for easy access.
-
-### Step 4 — Set up kiosk mode (Android tablet)
-
-This locks the tablet to just the check-in screen so guests can't accidentally navigate away.
-
-1. Open Chrome on the tablet
-2. Go to your check-in URL
-3. Tap the three dots menu (top right) → **Add to Home screen** → **Add**
-4. Open the app from the home screen — it will run in full-screen mode
-
-**For extra lockdown (optional):**
-- Go to **Settings** → **Security** → **Screen pinning** → turn it on
-- Open the check-in app from Recent Apps, tap the pin icon
-- The tablet is now locked to this app until you enter your PIN
+- **iPhone (Safari):** Share button → **Add to Home Screen**. It opens full-screen like an app.
+- **Android (Chrome):** ⋮ menu → **Add to Home screen**. For a shared tablet, you can also turn on **Screen pinning** (Settings → Security) so guests can't leave the app.
+- **Mac:** bookmark it in Safari or Chrome. Keyboard shortcuts below.
 
 ### Step 5 — Test it
 
-1. Pick a service type, then (for Restaurant or Both) Dining In or Taking Away. Name, zip and age are optional — fill them in if the guest shares them
-2. After the last tap, the screen flashes green and resets instantly
-3. Check the Google Sheet — a new row should appear in the "Guest Log" tab
+1. Pick **Restaurant**, **Pantry** or **Both** (each device remembers its choice)
+2. Tap **Check In** without filling anything in. You'll see "✓ Anonymous Guest — 1 meal"
+3. After about 5 seconds, a row appears in the Google Sheet
 
 ---
 
-## How It Works
+## How it works
 
-1. Volunteer taps through the questions for each guest. Only the service type and, for Restaurant/Both, Dining In / Taking Away are required
-2. After the last selection, it auto-submits and resets — no confirm button needed
-3. The guest count at the top updates with each check-in
-4. If wifi drops, submissions queue automatically and sync when wifi returns
-5. A "queued" indicator appears at the bottom if submissions are waiting to sync
+**Restaurant (dinner nights):** Name (optional) → Age (optional) → **Meals** (starts at 1; tap + for each extra meal) → Check In. Dining In / Taking Away is optional.
+
+**Pantry:** Name (optional) → Age (optional) → **Bags** (starts at 1) → Check In.
+
+**Both:** shows Meals and Bags.
+
+**Kids and First visit** are optional extras at the bottom. In Restaurant/Both mode, kids' meals are added to the meal count (2 meals + 1 kid = 3 meals in the sheet), same as before.
+
+- **Returning guests:** start typing a name and pick it from the list (tap it, or press Tab/↓ then Enter on a laptop). Their last age range fills in automatically.
+- **Undo:** after each check-in, a message at the bottom shows what was saved, with an **Undo** button for 5 seconds. The check-in isn't sent until that time is up.
+- **Today's count** (top right) is everyone checked in today across all devices: meals for restaurant guests, and 1 + kids for pantry guests. It refreshes every 30 seconds.
+- **Clear** (or Esc on a laptop) empties the form without checking anyone in.
+
+### Laptop keyboard shortcuts
+
+| Key | What it does |
+|---|---|
+| **Enter** | Check in, from anywhere on the form (even right after clicking an age or meal button) |
+| **Tab** in the name box | Pick the first matching returning guest |
+| **↑ / ↓** in the name box | Move through matching guests; Enter picks one |
+| **Esc** | Clear the form |
+
+After each check-in the cursor goes straight back to the name box, ready for the next guest.
 
 ---
 
-## If Wifi Goes Out
+## If wifi goes out
 
-Don't worry — the app keeps working. Submissions are saved on the tablet and sent to the Google Sheet automatically when wifi comes back. You'll see a red "Offline" banner at the top and a "queued" count at the bottom right.
+Keep checking guests in. Check-ins are saved on the device and sent automatically when wifi comes back. You'll see a red **Offline** banner. If check-ins can't reach the sheet for a while (for example, a Google problem), a yellow banner shows how many are waiting. They keep retrying on their own.
 
-Just keep checking in guests as normal.
-
----
-
-## Changing the Zip Code Options
-
-The zip codes are set directly in `checkin.html`. Look for the buttons that say `data-zip="10027"` etc. To change them:
-
-1. Open `checkin.html` in a text editor
-2. Find the zip code buttons (search for `data-zip`)
-3. Change the numbers to whatever zip codes you need
-4. Save the file and redeploy
+Signing out with check-ins still waiting asks you to confirm first. They stay on the device and send after the next sign-in.
 
 ---
 
-## Google Sheet: Guest Log Tab
+## Google Sheet columns
+
+**Guest Log** (Restaurant and Both)
 
 | Column | What it shows |
 |---|---|
-| Timestamp | When the check-in happened |
-| Name | First name (or blank if skipped) |
-| Zip Code | Selected zip code (blank if skipped) |
-| Visit Type | "Dining In" or "Taking Away" |
-| Age Range | "Under 18", "18-59", or "60+" (blank if skipped) |
+| Timestamp | When the check-in happened (New York time) |
+| Name | First name, or "Anonymous Guest" |
+| Zip Code | No longer collected. Blank for new check-ins; kept so older rows still line up |
+| Visit Type | "Dining In", "Taking Away", or blank |
+| Age Range | "Under 18", "18-59", "60+", or blank |
+| Children | Number of kids |
+| Meals | Total meals, including kids' meals |
+| First Visit | "Yes" or blank |
+
+**Pantry Guest Log** (Pantry and Both) has the same columns, minus Visit Type and Meals, plus **Bags**.
+
+A "Both" check-in adds one row to each tab.
 
 ---
 

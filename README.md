@@ -21,8 +21,8 @@ Refettorio Harlem rescues surplus food and serves free meals to the community. T
 
 ## Built for the real world
 - Input validation and guided error messages for non-technical staff
-- Automatic retries on transient API failures
-- Guards against double-counting
+- Check-ins queue on the device when wifi drops and retry automatically
+- Retried check-ins are not written twice
 
 ---
 *Part of Columbia Software Solutions' pro-bono work for NYC nonprofits.*
