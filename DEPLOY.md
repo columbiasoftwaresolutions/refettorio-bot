@@ -117,6 +117,8 @@ This is the most involved step. Do it first.
 | `ANTHROPIC_API_KEY` | From Step 3 |
 | `GOOGLE_SHEETS_ID` | From Step 1A |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Paste the entire contents of the `.json` file from Step 1B |
+| `SESSION_SECRET` | Output of `npm run gen-session-secret` (signs staff sign-in cookies for the check-in app) |
+| `STAFF_USERS` | Staff accounts for the check-in app, from `npm run hash-password` — see README-checkin.md → "Staff sign-in" |
 
 For `GOOGLE_SERVICE_ACCOUNT_JSON`: open the `.json` file, select all, copy, paste as the value. Railway handles multi-line values fine.
 
@@ -146,9 +148,14 @@ For `GOOGLE_SERVICE_ACCOUNT_JSON`: open the `.json` file, select all, copy, past
 ## Step 6 — Test It
 
 ### Run the automated test (from your laptop)
-Make sure your local `.env` has Refettorio's credentials, then:
+Unit tests (no credentials needed — checks staff sign-in, optional ZIP/age, and that guest details stay out of logs):
 ```
-node test.js
+npm test
+```
+
+Live pipeline test — make sure your local `.env` has Refettorio's credentials, then:
+```
+npm run test:integration
 ```
 All 8 tests should pass.
 

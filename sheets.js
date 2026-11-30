@@ -246,11 +246,22 @@ async function logRaw(serviceAccount, spreadsheetId, { phoneNumber, rawMessage, 
   await appendRawLog(sheetsClient, spreadsheetId, { phoneNumber, rawMessage, parsedOk, notes });
 }
 
+// Guest Log row. ZIP code and age range are optional: missing values become an empty cell.
+function guestLogRow({ name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp }) {
+  const ts = formatTimestamp(timestamp || new Date());
+  return [ts, name || '', zipCode || '', visitType || '', ageRange || '', children || 0, meals ?? 1, firstVisit ? 'Yes' : ''];
+}
+
+// Pantry Guest Log row. ZIP code and age range are optional: missing values become an empty cell.
+function pantryGuestLogRow({ name, zipCode, ageRange, children, bags, firstVisit, timestamp }) {
+  const ts = formatTimestamp(timestamp || new Date());
+  return [ts, name || '', zipCode || '', ageRange || '', children || 0, bags ?? 1, firstVisit ? 'Yes' : ''];
+}
+
 // Append a restaurant guest check-in row
 async function appendGuestLog(serviceAccount, spreadsheetId, { name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp }) {
   const sheetsClient = await getSheetsClient(serviceAccount);
-  const ts = formatTimestamp(timestamp || new Date());
-  const row = [ts, name || '', zipCode || '', visitType || '', ageRange || '', children || 0, meals ?? 1, firstVisit ? 'Yes' : ''];
+  const row = guestLogRow({ name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp });
 
   await sheetsClient.spreadsheets.values.append({
     spreadsheetId,
@@ -264,8 +275,7 @@ async function appendGuestLog(serviceAccount, spreadsheetId, { name, zipCode, vi
 // Append a pantry guest check-in row
 async function appendPantryGuestLog(serviceAccount, spreadsheetId, { name, zipCode, ageRange, children, bags, firstVisit, timestamp }) {
   const sheetsClient = await getSheetsClient(serviceAccount);
-  const ts = formatTimestamp(timestamp || new Date());
-  const row = [ts, name || '', zipCode || '', ageRange || '', children || 0, bags ?? 1, firstVisit ? 'Yes' : ''];
+  const row = pantryGuestLogRow({ name, zipCode, ageRange, children, bags, firstVisit, timestamp });
 
   await sheetsClient.spreadsheets.values.append({
     spreadsheetId,
@@ -302,6 +312,23 @@ async function getGuestCountToday(serviceAccount, spreadsheetId) {
   }
 }
 
+// Build unique guest names + most recent zip codes from Guest Log rows
+// ([Name, Zip Code], header first). ZIP is optional, so a later visit with no
+// ZIP keeps the last ZIP we did have for that guest.
+function buildGuestHistory(rows) {
+  const guests = {};
+  for (const row of (rows || []).slice(1)) {
+    const name = String(row[0] || '').trim();
+    const zip = String(row[1] || '').trim();
+    if (name && name !== 'Anonymous Guest') {
+      const key = name.toLowerCase();
+      const previousZip = guests[key] ? guests[key].zipCode : '';
+      guests[key] = { name, zipCode: zip || previousZip };
+    }
+  }
+  return Object.values(guests);
+}
+
 // Get unique guest names + zip codes from Guest Log (for autocomplete)
 async function getGuestHistory(serviceAccount, spreadsheetId) {
   const sheetsClient = await getSheetsClient(serviceAccount);
@@ -311,20 +338,10 @@ async function getGuestHistory(serviceAccount, spreadsheetId) {
       spreadsheetId,
       range: `'${TABS.GUEST_LOG}'!B:C`, // Name, Zip Code columns
     });
-    const rows = response.data.values || [];
-    const guests = {};
-    // Skip header, use most recent zip for each name
-    for (const row of rows.slice(1)) {
-      const name = (row[0] || '').trim();
-      const zip = (row[1] || '').trim();
-      if (name && name !== 'Anonymous Guest') {
-        guests[name.toLowerCase()] = { name, zipCode: zip };
-      }
-    }
-    return Object.values(guests);
+    return buildGuestHistory(response.data.values);
   } catch {
     return [];
   }
 }
 
-module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, TABS };
+module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, guestLogRow, pantryGuestLogRow, TABS };

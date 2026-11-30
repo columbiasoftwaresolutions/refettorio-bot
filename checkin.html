@@ -52,6 +52,23 @@
       font-weight: 700;
     }
 
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .signout-btn {
+      font-size: 14px;
+      font-weight: 600;
+      color: #888;
+      background: transparent;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      padding: 4px 10px;
+      cursor: pointer;
+    }
+
     /* Offline banner */
     .offline-banner {
       display: none;
@@ -498,7 +515,12 @@
 
   <div class="header">
     <h1>Refettorio Harlem</h1>
-    <div class="guest-count">Today: <span id="guestCount">0</span> guests</div>
+    <div class="header-right">
+      <div class="guest-count">Today: <span id="guestCount">0</span> guests</div>
+      <form method="post" action="/logout" class="signout-form">
+        <button type="submit" class="signout-btn">Sign out</button>
+      </form>
+    </div>
   </div>
 
   <div class="offline-banner" id="offlineBanner">Offline — submissions will sync when wifi returns</div>
@@ -518,7 +540,7 @@
 
     <!-- 2. Zip Code -->
     <div class="section section-flex" id="sectionZip">
-      <div class="section-label">Zip Code</div>
+      <div class="section-label">Zip Code (optional)</div>
       <div class="btn-grid zip-grid">
         <button class="btn" data-zip="10026" tabindex="2">10026</button>
         <button class="btn" data-zip="10027" tabindex="2">10027</button>
@@ -537,7 +559,7 @@
 
     <!-- 3. Age Range + Children + First Visit -->
     <div class="section section-flex" id="sectionAge">
-      <div class="section-label">Age Range</div>
+      <div class="section-label">Age Range (optional)</div>
       <div class="btn-grid cols-3">
         <button class="btn" data-age="Under 18" tabindex="3">Under 18</button>
         <button class="btn" data-age="18-59" tabindex="3">18 – 59</button>
@@ -643,6 +665,18 @@
       document.getElementById('offlineBanner').classList.add('show');
     }
 
+    // ─── Staff session ────────────────────────────────────────────
+    // The check-in APIs require a staff sign-in. If the session has expired,
+    // send the tablet back to the sign-in page; queued check-ins stay saved
+    // on the tablet and sync after signing in again.
+    function handleAuthFailure(res) {
+      if (res.status === 401) {
+        window.location.href = '/login?error=expired&next=' + encodeURIComponent('/checkin');
+        return true;
+      }
+      return false;
+    }
+
     // ─── Guest History (autocomplete) ─────────────────────────────
     function getGuestHistory() {
       try {
@@ -655,15 +689,18 @@
     function saveGuestToHistory(name, zipCode) {
       if (!name || name === 'Anonymous Guest') return;
       const history = getGuestHistory();
-      history[name.toLowerCase()] = { name: name, zipCode: zipCode };
+      const key = name.toLowerCase();
+      // ZIP is optional: don't wipe a ZIP we already know for this guest.
+      const previousZip = history[key] ? history[key].zipCode : '';
+      history[key] = { name: name, zipCode: zipCode || previousZip || '' };
       localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
     }
 
     // Load guest history from server (Google Sheet) and merge into localStorage
     async function fetchGuestHistory() {
       try {
-        const res = await fetch('/api/checkin/guests');
-        if (!res.ok) return;
+        const res = await fetch('/api/checkin/guests', { credentials: 'same-origin' });
+        if (handleAuthFailure(res) || !res.ok) return;
         const data = await res.json();
         if (!data.guests || data.guests.length === 0) return;
         const history = getGuestHistory();
@@ -1013,8 +1050,10 @@
       activeBtn.classList.add('selected');
     }
 
+    // ZIP code and age range are optional in every mode. A service mode is
+    // required, and Dining In / Taking Away is required for Restaurant and Both.
     function isReady() {
-      if (!guestData.zipCode || !guestData.ageRange || !mode) return false;
+      if (!mode) return false;
       if ((mode === 'restaurant' || mode === 'both') && !guestData.visitType) return false;
       return true;
     }
@@ -1101,8 +1140,10 @@
             const res = await fetch(endpoint, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
               body: JSON.stringify(entry),
             });
+            if (handleAuthFailure(res)) break;
             if (res.ok) {
               queue.shift();
               saveQueue(queue);
@@ -1146,7 +1187,8 @@
 
     async function fetchServerCount() {
       try {
-        const res = await fetch('/api/checkin/count');
+        const res = await fetch('/api/checkin/count', { credentials: 'same-origin' });
+        if (handleAuthFailure(res)) return;
         if (res.ok) {
           const data = await res.json();
           if (data.count > localCount) {

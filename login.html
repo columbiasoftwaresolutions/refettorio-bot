@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>Staff Sign-In</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #fafafa;
+      color: #2d2d2d;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    main {
+      width: 100%;
+      max-width: 380px;
+      background: #fff;
+      border: 1px solid #e0e0e0;
+      border-radius: 12px;
+      padding: 24px;
+    }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    p.sub { color: #666; font-size: 15px; margin-bottom: 20px; }
+    label { display: block; font-size: 14px; font-weight: 600; color: #555; margin: 12px 0 6px; }
+    input {
+      width: 100%;
+      font-size: 18px;
+      padding: 10px 12px;
+      border: 2px solid #e0e0e0;
+      border-radius: 8px;
+      outline: none;
+    }
+    input:focus { border-color: #4CAF82; }
+    button {
+      width: 100%;
+      margin-top: 20px;
+      min-height: 52px;
+      font-size: 20px;
+      font-weight: 700;
+      border: none;
+      border-radius: 10px;
+      background: #4CAF82;
+      color: #fff;
+      cursor: pointer;
+    }
+    button:active { background: #3d9e72; }
+    .error {
+      display: none;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #fdecea;
+      color: #a12d22;
+      font-size: 15px;
+    }
+    .error.show { display: block; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Refettorio Harlem</h1>
+    <p class="sub">Staff sign-in for guest check-in</p>
+    <form method="post" action="/login">
+      <input type="hidden" name="next" id="next" value="/checkin">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <div class="error" id="error" role="alert"></div>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var next = params.get('next');
+      if (next && next.charAt(0) === '/' && next.charAt(1) !== '/') {
+        document.getElementById('next').value = next;
+      }
+      var messages = {
+        invalid: 'That username and password did not match. Please try again.',
+        locked: 'Too many failed attempts. Please wait 15 minutes and try again.',
+        config: 'Staff sign-in has not been set up on the server yet. Please contact your admin.',
+        expired: 'Your session ended. Please sign in again.'
+      };
+      var err = params.get('error');
+      if (err && messages[err]) {
+        var el = document.getElementById('error');
+        el.textContent = messages[err];
+        el.classList.add('show');
+      }
+    })();
+  </script>
+</body>
+</html>
