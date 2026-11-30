@@ -17,7 +17,7 @@ Refettorio Harlem rescues surplus food and serves free meals to the community. T
 - **Runtime:** Node.js
 - **Messaging:** Twilio (WhatsApp)
 - **Storage:** Google Sheets API
-- **Hosting:** Vercel (migrated from Railway)
+- **Hosting:** guest check-in on a Cloudflare Worker; WhatsApp bot on Vercel (migrated from Railway)
 
 ## Built for the real world
 - Input validation and guided error messages for non-technical staff

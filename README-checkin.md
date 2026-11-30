@@ -8,9 +8,15 @@ A signed-in staff member or volunteer checks in each guest. **Every field is opt
 
 ## Setup
 
-### Step 1 — Make sure the server is running
+### Step 1 — Where it runs
 
-The check-in app runs on the same server as the WhatsApp bot (Vercel). If the bot is deployed, you're good.
+The check-in app runs on a **Cloudflare Worker**:
+
+```
+https://refettorio-bot.columbia-software-solutions.workers.dev/checkin
+```
+
+The WhatsApp bot (`/webhook`) is not served from the Worker; it stays on its existing host. The old Vercel check-in link keeps its last version (Vercel Git deploys are turned off) until staff have switched over. See **Cloudflare deployment** below.
 
 ### Step 2 — Guest Log tabs
 
@@ -97,7 +103,7 @@ A "Both" check-in adds one row to each tab.
 
 The check-in page (`/checkin`) and every check-in API (`/api/checkin`, `/api/checkin/pantry`, `/api/checkin/both`, `/api/checkin/guests`, `/api/checkin/count`) require a staff sign-in. Signed-out visitors to the page are sent to `/login`; API calls without a valid sign-in get `401`. The WhatsApp webhook (`/webhook`) and the health check (`/`) are unchanged.
 
-There's no database: staff accounts live in an environment variable as password **hashes** (never plain passwords), and sign-ins are kept in a signed, HttpOnly cookie. This works the same on Vercel and Railway.
+Staff accounts live in a secret as password **hashes** (never plain passwords), and sign-ins are kept in a signed, HttpOnly cookie. The Worker's Cloudflare Access application has a **bypass** policy, so Cloudflare doesn't ask staff for an email code; the app's own sign-in is the gate.
 
 ### Environment variables
 
@@ -105,7 +111,7 @@ There's no database: staff accounts live in an environment variable as password 
 |---|---|---|
 | `SESSION_SECRET` | Yes | Random string, at least 32 characters, used to sign sign-in cookies. Generate with `npm run gen-session-secret`. Changing it signs everyone out. |
 | `STAFF_USERS` | Yes | Comma-separated staff accounts, each `username:hash`. Create entries with `npm run hash-password`. |
-| `SESSION_TTL_HOURS` | No | How long a sign-in lasts (default `12`). |
+| `SESSION_TTL_HOURS` | No | How long a sign-in lasts (default `12`; the Cloudflare Worker sets `336` = 14 days in `wrangler.production.jsonc`). |
 
 If `SESSION_SECRET` or `STAFF_USERS` is missing, the check-in page and APIs stay **locked** (fail closed) and the server logs what's missing. The WhatsApp bot keeps working.
 
@@ -113,8 +119,8 @@ If `SESSION_SECRET` or `STAFF_USERS` is missing, the check-in page and APIs stay
 
 1. On your laptop, in this repo: `npm install`, then `npm run hash-password`
 2. Enter a username and a password (10+ characters). The password isn't shown or saved.
-3. Copy the printed line (e.g. `maria:scrypt.AbC…`) and append it to `STAFF_USERS` in Vercel/Railway, separated from existing entries by a comma
-4. Redeploy (Vercel) or let Railway restart
+3. Copy the printed line (e.g. `maria:scrypt.AbC…`) and append it to the existing `STAFF_USERS` value, separated by a comma
+4. Save it on the Worker: `npx wrangler secret put STAFF_USERS -c wrangler.production.jsonc` and paste the whole comma-separated value. This takes effect immediately; no redeploy needed
 
 A shared front-desk account (e.g. `frontdesk`) works fine for the tablet; individual accounts make it easy to remove one person's access.
 
@@ -126,6 +132,21 @@ A shared front-desk account (e.g. `frontdesk`) works fine for the tablet; indivi
 
 ### On the tablet
 
-Sign in once; the sign-in lasts `SESSION_TTL_HOURS` (12 by default). When it expires, the tablet goes back to the sign-in page. Any check-ins queued offline stay saved on the tablet and sync after signing in again. There's a small **Sign out** button in the top-right corner.
+Sign in once; the sign-in lasts `SESSION_TTL_HOURS` (14 days on the Worker). When it expires, the tablet goes back to the sign-in page. Any check-ins queued offline stay saved on the tablet and sync after signing in again. There's a small **Sign out** button in the top-right corner.
 
 After 10 wrong passwords for the same username, sign-in is paused for 15 minutes.
+
+---
+
+## Cloudflare deployment
+
+The Worker is `refettorio-bot` in the Columbia Software Solutions Cloudflare account.
+
+- **Deploy:** `npx wrangler deploy -c wrangler.production.jsonc --var APP_BUILD:<short id>` (needs a Cloudflare API token with *Workers Scripts: Edit* in `CLOUDFLARE_API_TOKEN`). Every response carries an `x-app-build` header, so you can confirm which version is live.
+- **Secrets on the Worker:** `GOOGLE_SHEETS_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `SESSION_SECRET`, `STAFF_USERS`. Set or change one with `npx wrangler secret put <NAME> -c wrangler.production.jsonc`.
+- **Plain settings** (`CLOUDFLARE_WORKER`, `SESSION_TTL_HOURS`) are in `wrangler.production.jsonc`.
+- **Duplicate protection:** each check-in carries an id. A Durable Object (`CheckinSubmission`) keeps a receipt per id, so a retried check-in is never written twice. If the connection drops mid-save and the server can't tell whether the row reached the Sheet, the device shows **Review uncertain saves**: staff check the Sheet and tap *It's in the Sheet* or *It's missing, send it again*.
+- **"Both" check-ins** are written to the Guest Log and Pantry Guest Log in one atomic Sheets update.
+- **Local run in the Workers runtime:** put test values in `.dev.vars` (git-ignored), then `npx wrangler dev -c wrangler.jsonc`.
+- **Test cleanup route** (`POST /__css-test-cleanup`) is off unless a `CLEANUP_TOKEN` secret is set. When on, it only deletes rows whose name starts with a `CSSTEST…` marker. Delete the secret after an automated test (`npx wrangler secret delete CLEANUP_TOKEN -c wrangler.production.jsonc`).
+- **Switching devices from the old Vercel link:** check-ins waiting offline are stored per website, so before switching a device, open the old link once with wifi and make sure nothing is waiting to send.

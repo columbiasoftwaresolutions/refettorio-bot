@@ -9,7 +9,8 @@
   ],
   "vars": {
     "CLOUDFLARE_WORKER": "1",
-    "APP_BUILD": "dev"
+    "APP_BUILD": "dev",
+    "SESSION_TTL_HOURS": "336"
   },
   "rules": [
     {
