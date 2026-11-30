@@ -1,0 +1,100 @@
+{
+  "results": [
+    {
+      "id": "a1 /checkin -> /login (app page)",
+      "pass": true,
+      "evidence": "status 302, location /login?next=%2Fcheckin, final https://refettorio-bot.columbia-software-solutions.workers.dev/login?next=%2Fcheckin, app login form true"
+    },
+    {
+      "id": "a2 count signed out 401",
+      "pass": true,
+      "evidence": "status 401"
+    },
+    {
+      "id": "a3 POST checkin signed out 401",
+      "pass": true,
+      "evidence": "status 401"
+    },
+    {
+      "id": "b1 wrong password: error, no cookie",
+      "pass": true,
+      "evidence": "url https://refettorio-bot.columbia-software-solutions.workers.dev/login?error=invalid&next=%2Fcheckin, error \"That username and password did not match. Please try again.\", cookies none"
+    },
+    {
+      "id": "b2 correct login lands on /checkin",
+      "pass": true,
+      "evidence": "url https://refettorio-bot.columbia-software-solutions.workers.dev/checkin, cookies refettorio_session(httpOnly=true,secure=true,sameSite=Strict)"
+    },
+    {
+      "id": "c baseline count",
+      "pass": true,
+      "evidence": "status 200, body {\"count\":0}"
+    },
+    {
+      "id": "d layout iphone13",
+      "pass": true,
+      "evidence": "viewport 390x664, button y 594-654, x 94-378, scrollWidth 390 vs clientWidth 390"
+    },
+    {
+      "id": "d layout pixel5",
+      "pass": true,
+      "evidence": "viewport 393x727, button y 657-717, x 94-381, scrollWidth 393 vs clientWidth 393"
+    },
+    {
+      "id": "d layout desktop1440",
+      "pass": true,
+      "evidence": "viewport 1440x900, button y 830-890, x 430-1100, scrollWidth 1440 vs clientWidth 1440"
+    },
+    {
+      "id": "e restaurant check-in",
+      "pass": true,
+      "evidence": "meals shown 2, toast \"✓ CSSTESTBBFF5E20 Restaurant — 2 meals\", queue empty after 6540 ms"
+    },
+    {
+      "id": "f pantry + both",
+      "pass": true,
+      "evidence": "pantry toast \"✓ CSSTESTBBFF5E20 Pantry — 1 bag\", both toast \"✓ CSSTESTBBFF5E20 Both — 1 meal, 1 bag\", queue empty after 7537 ms"
+    },
+    {
+      "id": "g undo",
+      "pass": true,
+      "evidence": "toast after undo \"Check-in undone\", POSTs containing Undo name 0, count 4 -> 4"
+    },
+    {
+      "id": "h Enter after clicking age",
+      "pass": true,
+      "evidence": "toast \"✓ CSSTESTBBFF5E20 Enter — 1 meal\", queue empty after 6533 ms"
+    },
+    {
+      "id": "i autocomplete returning guest",
+      "pass": true,
+      "evidence": "suggestions [\"CSSTESTBBFF5E20 Restaurant 60+\"]"
+    },
+    {
+      "id": "j duplicate protection",
+      "pass": true,
+      "evidence": "statuses 200/200, bodies {\"ok\":true} | {\"ok\":true}, count 5 -> 6"
+    },
+    {
+      "id": "k count = baseline + 6",
+      "pass": true,
+      "evidence": "baseline 0, now 6, delta 6"
+    },
+    {
+      "id": "l guests list has markers",
+      "pass": true,
+      "evidence": "status 200, missing [], Undo present false"
+    },
+    {
+      "id": "g2 undo never reached sheet",
+      "pass": true,
+      "evidence": "Undo name absent from /api/checkin/guests"
+    },
+    {
+      "id": "m sign out",
+      "pass": true,
+      "evidence": "after click https://refettorio-bot.columbia-software-solutions.workers.dev/login, /checkin -> https://refettorio-bot.columbia-software-solutions.workers.dev/login?next=%2Fcheckin, count status 401"
+    }
+  ],
+  "consoleErrors": []
+}

@@ -1,0 +1,7 @@
+{
+  "cleanupStatus": 200,
+  "cleanupBody": "{\"ok\":true,\"deleted\":{\"Guest Log\":4,\"Pantry Guest Log\":2}}",
+  "count": "{\"count\":0}",
+  "guestsStatus": 200,
+  "markerInGuests": false
+}
