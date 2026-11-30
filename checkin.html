@@ -257,6 +257,45 @@
       padding: 8px 14px; font-weight: 700; cursor: pointer;
     }
 
+    /* Uncertain saves (the server couldn't confirm a save) */
+    .review-trigger {
+      display: block;
+      width: calc(100% - 24px);
+      max-width: 736px;
+      margin: 8px auto 0;
+      padding: 12px;
+      border: 2px solid #a06010;
+      border-radius: 10px;
+      background: #fff5dc;
+      color: #633b08;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .review-trigger[hidden] { display: none; }
+    .review-dialog {
+      margin: auto;
+      width: min(520px, 92vw);
+      max-height: 85vh;
+      overflow-y: auto;
+      padding: 20px;
+      border: none;
+      border-radius: 12px;
+      color: var(--ink);
+    }
+    .review-dialog::backdrop { background: rgba(0,0,0,0.5); }
+    .review-dialog h2 { font-size: 22px; margin-bottom: 8px; }
+    .review-dialog p { margin-bottom: 12px; line-height: 1.4; }
+    .review-card { padding: 14px 0; border-top: 1px solid #ddd; }
+    .review-card h3 { margin-bottom: 6px; }
+    .review-choice, .review-close {
+      display: block; width: 100%; margin-top: 8px; padding: 12px;
+      border: 1px solid #999; border-radius: 8px; background: #fff;
+      font-size: 16px; cursor: pointer;
+    }
+    .review-choice:disabled { opacity: 0.5; }
+    .review-message { color: var(--red); }
+
     .flash {
       display: none;
       position: fixed; inset: 0;
@@ -293,6 +332,15 @@
 
   <div class="banner" id="offlineBanner" role="status">Offline: check-ins are saved on this device and will send when wifi returns</div>
   <div class="banner sync" id="syncBanner" role="status"></div>
+  <button type="button" class="review-trigger" id="reviewQueueButton" data-native-enter hidden>Review an uncertain save</button>
+
+  <dialog class="review-dialog" id="reviewDialog" aria-labelledby="reviewHeading">
+    <h2 id="reviewHeading">Check uncertain saves</h2>
+    <p>The connection dropped while these were saving, so we can't tell whether they reached the Google Sheet. Look for each one in the Sheet, then choose what happened.</p>
+    <p class="review-message" id="reviewMessage" role="status"></p>
+    <div id="reviewEntries"></div>
+    <button type="button" class="review-close" id="closeReviewButton" data-native-enter>Close</button>
+  </dialog>
 
   <div class="flash" id="flash"></div>
 
@@ -448,7 +496,7 @@
     function updateCount() {
       const today = dayKey(new Date());
       const unsent = getQueue()
-        .filter((e) => e.timestamp && dayKey(new Date(e.timestamp)) === today)
+        .filter((e) => !e.needsReview && e.timestamp && dayKey(new Date(e.timestamp)) === today)
         .reduce((sum, e) => sum + peopleFor(e), 0);
       $('guestCount').textContent = serverCount() + unsent;
     }
@@ -659,6 +707,7 @@
     // their normal Enter behaviour.
     document.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || e.isComposing) return;
+      if ($('reviewDialog').open) return;
       const keepsEnter = e.target && e.target.closest && e.target.closest('[data-native-enter]');
       if (e.key === 'Enter' && !keepsEnter) {
         e.preventDefault();
@@ -682,8 +731,10 @@
       hideAutocomplete();
 
       const name = nameInput.value.trim() || 'Anonymous Guest';
+      const id = newId();
       const entry = {
-        id: newId(),
+        id: id,
+        requestId: id,
         mode: mode,
         name: name,
         ageRange: form.ageRange,
@@ -763,7 +814,12 @@
 
     function updateQueueDisplay() {
       const cutoff = Date.now() - STUCK_MS;
-      const stuck = getQueue().filter((e) => (e.sendAfter || Date.parse(e.timestamp) || 0) < cutoff).length;
+      const queue = getQueue();
+      const reviewCount = queue.filter((e) => e.needsReview).length;
+      const reviewButton = $('reviewQueueButton');
+      reviewButton.hidden = reviewCount === 0;
+      reviewButton.textContent = 'Review ' + reviewCount + (reviewCount === 1 ? ' uncertain save' : ' uncertain saves');
+      const stuck = queue.filter((e) => !e.needsReview && (e.sendAfter || Date.parse(e.timestamp) || 0) < cutoff).length;
       const banner = $('syncBanner');
       if (stuck > 0 && navigator.onLine) {
         banner.textContent = stuck + ' check-in(s) waiting to send. They’re saved on this device and will keep retrying.';
@@ -796,7 +852,7 @@
       let sentAny = false;
       try {
         while (true) {
-          const entry = getQueue()[0];
+          const entry = getQueue().find((e) => !e.needsReview);
           if (!entry) break;
           if (entry.sendAfter && entry.sendAfter > Date.now()) {
             // Still inside its Undo window; come back when it's ready.
@@ -806,9 +862,9 @@
           // Older versions of this page didn't give entries an id.
           if (!entry.id) {
             const q = getQueue();
-            q[0].id = newId();
-            save(QUEUE_KEY, q);
-            entry.id = q[0].id;
+            const i = q.findIndex((e) => e === entry || (!e.id && e.timestamp === entry.timestamp && e.name === entry.name));
+            entry.id = entry.requestId || newId();
+            if (i >= 0) { q[i].id = entry.id; save(QUEUE_KEY, q); }
           }
           // Once it's on its way, Undo can't take it back.
           markSending(entry.id, true);
@@ -818,7 +874,8 @@
           else if (entry.mode === 'both') endpoint = '/api/checkin/both';
 
           const body = Object.assign({}, entry);
-          delete body.sendAfter; delete body.sending; delete body.zipCode;
+          delete body.sendAfter; delete body.sending; delete body.zipCode; delete body.needsReview;
+          body.requestId = body.requestId || body.id;
 
           let res;
           try {
@@ -842,6 +899,11 @@
             setServerCount(serverCount() + peopleFor(entry)); // until the next refresh
             sentAny = true;
             retryDelay = 5000;
+          } else if (res.status === 409 && (await res.json().catch(() => ({}))).needsReview === true) {
+            // The server can't tell whether this one reached the Sheet. Keep it
+            // aside for a person to check, and carry on with the rest.
+            if (idx >= 0) { current[idx].needsReview = true; current[idx].sending = false; }
+            saveQueue(current);
           } else if (res.status >= 400 && res.status < 500) {
             // The server will never accept this one; set it aside so it
             // doesn't hold up every check-in behind it.
@@ -862,6 +924,103 @@
       }
       if (sentAny) refreshServerCount();
     }
+
+    // ─── Reviewing uncertain saves ────────────────────────────────
+    const reviewInFlight = new Set();
+
+    function endpointFor(entry) {
+      if (entry.mode === 'pantry') return '/api/checkin/pantry';
+      if (entry.mode === 'both') return '/api/checkin/both';
+      return '/api/checkin';
+    }
+
+    function renderReview() {
+      const list = $('reviewEntries');
+      list.replaceChildren();
+      const entries = getQueue().filter((e) => e.needsReview);
+      if (!entries.length) {
+        const done = document.createElement('p');
+        done.textContent = 'All uncertain saves have been checked.';
+        list.append(done);
+      }
+      for (const entry of entries) {
+        const card = document.createElement('article');
+        card.className = 'review-card';
+        const heading = document.createElement('h3');
+        heading.textContent = entry.name || 'Anonymous Guest';
+        const details = document.createElement('p');
+        const service = entry.mode === 'pantry' ? 'Pantry' : entry.mode === 'both' ? 'Restaurant and pantry' : 'Restaurant';
+        const when = new Date(entry.timestamp).toLocaleString('en-US', { timeZone: 'America/New_York' });
+        const counts = [];
+        if (entry.meals != null) counts.push(plural(entry.meals, 'meal'));
+        if (entry.bags != null) counts.push(plural(entry.bags, 'bag'));
+        details.textContent = service + ' \u00b7 ' + when + (counts.length ? ' \u00b7 ' + counts.join(', ') : '');
+        card.append(heading, details);
+        for (const [decision, label] of [['saved', 'It\u2019s in the Sheet'], ['missing', 'It\u2019s missing \u2014 send it again']]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'review-choice';
+          button.textContent = label;
+          button.setAttribute('data-native-enter', '');
+          button.disabled = reviewInFlight.has(entry.id);
+          button.addEventListener('click', () => resolveReview(entry.id, decision));
+          card.append(button);
+        }
+        list.append(card);
+      }
+    }
+
+    async function resolveReview(id, decision) {
+      if (reviewInFlight.has(id)) return;
+      const entry = getQueue().find((e) => e.id === id && e.needsReview);
+      if (!entry) return;
+      reviewInFlight.add(id);
+      renderReview();
+      $('reviewMessage').textContent = '';
+      try {
+        if (decision === 'saved') {
+          const body = Object.assign({}, entry);
+          delete body.sendAfter; delete body.sending; delete body.zipCode; delete body.needsReview;
+          body.requestId = body.requestId || body.id;
+          const res = await fetch(endpointFor(entry), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Checkin-Reconcile': 'saved' },
+            credentials: 'same-origin',
+            body: JSON.stringify(body),
+          });
+          if (handleAuthFailure(res)) return;
+          if (!res.ok) throw new Error('Couldn\u2019t update this one. It\u2019s still saved on this device; try again in a moment.');
+          saveQueue(getQueue().filter((e) => e.id !== id));
+        } else {
+          // Send it again as a brand-new check-in.
+          const fresh = newId();
+          saveQueue(getQueue().map((e) => {
+            if (e.id !== id) return e;
+            const copy = Object.assign({}, e, { id: fresh, requestId: fresh });
+            delete copy.needsReview; delete copy.sending;
+            return copy;
+          }));
+          processQueue();
+        }
+      } catch (err) {
+        $('reviewMessage').textContent = err.message;
+      } finally {
+        reviewInFlight.delete(id);
+        renderReview();
+        updateCount();
+        // Nothing left to check: close the window after a moment.
+        if (!getQueue().some((e) => e.needsReview)) {
+          setTimeout(() => { if ($('reviewDialog').open) $('reviewDialog').close(); }, 1200);
+        }
+      }
+    }
+
+    $('reviewQueueButton').addEventListener('click', () => {
+      $('reviewMessage').textContent = '';
+      renderReview();
+      $('reviewDialog').showModal();
+    });
+    $('closeReviewButton').addEventListener('click', () => $('reviewDialog').close());
 
     // ─── Online / offline ──────────────────────────────────────────
     function setOnline() {

@@ -15,21 +15,25 @@ if (!authConfig.enabled) {
 
 const app = createApp({ config, sheets, parseMessage, authConfig });
 
-// Start server
+// Start server (Node / Vercel). On a Cloudflare Worker, cloudflare/server.mjs
+// starts the app itself, and the Sheet's tabs must already exist (Workers can't
+// make outbound calls before the first request).
 const PORT = process.env.PORT || 3000;
 
-sheets.ensureAllTabs(config.sheets.serviceAccount, config.sheets.id)
-  .then(() => {
-    console.log('✅ Sheets tabs verified');
-    app.listen(PORT, () => {
-      console.log(`✅ Refettorio bot listening on port ${PORT}`);
+if (process.env.CLOUDFLARE_WORKER !== '1') {
+  sheets.ensureAllTabs(config.sheets.serviceAccount, config.sheets.id)
+    .then(() => {
+      console.log('✅ Sheets tabs verified');
+      app.listen(PORT, () => {
+        console.log(`✅ Refettorio bot listening on port ${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('❌ Failed to initialize Google Sheets tabs:', err.message);
+      console.error('Check your GOOGLE_SERVICE_ACCOUNT_JSON and GOOGLE_SHEETS_ID.');
+      if (!process.env.VERCEL) process.exit(1);
     });
-  })
-  .catch((err) => {
-    console.error('❌ Failed to initialize Google Sheets tabs:', err.message);
-    console.error('Check your GOOGLE_SERVICE_ACCOUNT_JSON and GOOGLE_SHEETS_ID.');
-    if (!process.env.VERCEL) process.exit(1);
-  });
+}
 
 // Export for Vercel serverless
 module.exports = app;

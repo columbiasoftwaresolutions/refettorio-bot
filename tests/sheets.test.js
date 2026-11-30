@@ -56,6 +56,18 @@ test('text that looks like a formula is stored as text', () => {
   assert.equal(safeText('+123'), "'+123");
   assert.equal(safeText('@me'), "'@me");
   assert.equal(safeText('Rosa'), 'Rosa');
-  assert.equal(guestLogRow({ name: '=1+1' })[1], "'=1+1");
-  assert.equal(pantryGuestLogRow({ name: '-cmd' })[1], "'-cmd");
+  // Guest rows are written with valueInputOption RAW (never evaluated as a
+  // formula), so names are stored exactly as typed.
+  assert.equal(guestLogRow({ name: '=1+1' })[1], '=1+1');
+  assert.equal(pantryGuestLogRow({ name: '-cmd' })[1], '-cmd');
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'sheets.js'), 'utf8');
+  const guestWriters = src.slice(src.indexOf('async function appendGuestLog'), src.indexOf('async function getSheetIds'));
+  assert.ok(!guestWriters.includes('USER_ENTERED'), 'guest rows must not use USER_ENTERED');
+});
+
+test('test cleanup only accepts a CSSTEST marker', async () => {
+  const { deleteTestRows } = require('../sheets');
+  for (const bad of ['', 'Rosa', 'CSSTEST', 'CSSTEST12', 'cssTESTABCDEF', 'A', undefined]) {
+    await assert.rejects(deleteTestRows({}, 'id', bad), /Invalid test marker/);
+  }
 });

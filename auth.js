@@ -38,8 +38,13 @@ function verifyPassword(password, stored) {
 }
 
 // A hash we can verify against when the username is unknown, so a wrong
-// username takes as long as a wrong password.
-const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString('hex'));
+// username takes as long as a wrong password. Built on first use: Cloudflare
+// Workers don't allow generating random values while a module first loads.
+let dummyHash = null;
+function getDummyHash() {
+  if (!dummyHash) dummyHash = hashPassword(crypto.randomBytes(16).toString('hex'));
+  return dummyHash;
+}
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -232,7 +237,7 @@ module.exports = {
   COOKIE_NAME,
   hashPassword,
   verifyPassword,
-  DUMMY_HASH,
+  getDummyHash,
   parseStaffUsers,
   loadAuthConfig,
   createSessionToken,

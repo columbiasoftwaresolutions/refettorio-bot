@@ -1,4 +1,6 @@
-const { google } = require('googleapis');
+// @googleapis/sheets is the Sheets-only client: much smaller than the full
+// googleapis package, so it also fits in a Cloudflare Worker.
+const { sheets: sheetsApi, auth: googleAuth } = require('@googleapis/sheets');
 
 // Tab names
 const TABS = {
@@ -52,7 +54,7 @@ function formatTimestamp(isoOrDate) {
 }
 
 function getAuth(serviceAccount) {
-  return new google.auth.GoogleAuth({
+  return new googleAuth.GoogleAuth({
     credentials: serviceAccount,
     scopes: ['https://www.googleapis.com/auth/spreadsheets'],
   });
@@ -66,7 +68,7 @@ async function getSheetsClient(serviceAccount) {
   const key = (serviceAccount && serviceAccount.client_email) || 'default';
   if (!clientCache.has(key)) {
     const promise = getAuth(serviceAccount).getClient()
-      .then((authClient) => google.sheets({ version: 'v4', auth: authClient }));
+      .then((authClient) => sheetsApi({ version: 'v4', auth: authClient }));
     // Don't cache a failed sign-in; try again next time.
     promise.catch(() => clientCache.delete(key));
     clientCache.set(key, promise);
@@ -74,9 +76,10 @@ async function getSheetsClient(serviceAccount) {
   return clientCache.get(key);
 }
 
-// Rows are written with USER_ENTERED so numbers and dates are typed correctly,
-// which also means text starting with = + - @ would run as a spreadsheet formula.
-// Free text from guests or WhatsApp is prefixed with ' so it is stored as text.
+// WhatsApp-bot tabs are written with USER_ENTERED so numbers and dates are
+// typed correctly, which also means text starting with = + - @ would run as a
+// spreadsheet formula. Free text there is prefixed with ' so it stays text.
+// (Guest check-in rows are written RAW, which never evaluates formulas.)
 function safeText(value) {
   const str = value === undefined || value === null ? '' : String(value);
   return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
@@ -252,16 +255,17 @@ async function logRaw(serviceAccount, spreadsheetId, { phoneNumber, rawMessage, 
 
 // Guest Log row. Every field except the timestamp is optional; missing values
 // become an empty cell. The app no longer collects ZIP codes, but the column is
-// kept so existing sheets and reports line up.
+// kept so existing sheets and reports line up. Rows are written RAW, so text
+// is stored exactly as typed and never runs as a formula.
 function guestLogRow({ name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp }) {
   const ts = formatTimestamp(timestamp || new Date());
-  return [ts, safeText(name || ''), safeText(zipCode || ''), visitType || '', ageRange || '', children || 0, meals ?? 1, firstVisit ? 'Yes' : ''];
+  return [ts, name || '', zipCode || '', visitType || '', ageRange || '', children || 0, meals ?? 1, firstVisit ? 'Yes' : ''];
 }
 
 // Pantry Guest Log row (same rules as the Guest Log).
 function pantryGuestLogRow({ name, zipCode, ageRange, children, bags, firstVisit, timestamp }) {
   const ts = formatTimestamp(timestamp || new Date());
-  return [ts, safeText(name || ''), safeText(zipCode || ''), ageRange || '', children || 0, bags ?? 1, firstVisit ? 'Yes' : ''];
+  return [ts, name || '', zipCode || '', ageRange || '', children || 0, bags ?? 1, firstVisit ? 'Yes' : ''];
 }
 
 // Append a restaurant guest check-in row
@@ -272,7 +276,7 @@ async function appendGuestLog(serviceAccount, spreadsheetId, { name, zipCode, vi
   await sheetsClient.spreadsheets.values.append({
     spreadsheetId,
     range: `'${TABS.GUEST_LOG}'!A:H`,
-    valueInputOption: 'USER_ENTERED',
+    valueInputOption: 'RAW',
     insertDataOption: 'INSERT_ROWS',
     requestBody: { values: [row] },
   });
@@ -286,16 +290,64 @@ async function appendPantryGuestLog(serviceAccount, spreadsheetId, { name, zipCo
   await sheetsClient.spreadsheets.values.append({
     spreadsheetId,
     range: `'${TABS.PANTRY_GUEST_LOG}'!A:G`,
-    valueInputOption: 'USER_ENTERED',
+    valueInputOption: 'RAW',
     insertDataOption: 'INSERT_ROWS',
     requestBody: { values: [row] },
   });
 }
 
-// Append to both Guest Log and Pantry Guest Log (for "Both" mode)
-async function appendBothLogs(serviceAccount, spreadsheetId, { name, zipCode, visitType, ageRange, children, meals, bags, firstVisit, timestamp }) {
-  await appendGuestLog(serviceAccount, spreadsheetId, { name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp });
-  await appendPantryGuestLog(serviceAccount, spreadsheetId, { name, zipCode, ageRange, children, bags, firstVisit, timestamp });
+// Append to both Guest Log and Pantry Guest Log (for "Both" mode) in a single
+// batchUpdate, which Sheets applies atomically: the two logs can't diverge.
+async function appendBothLogs(serviceAccount, spreadsheetId, entry) {
+  const sheetsClient = await getSheetsClient(serviceAccount);
+  const sheetIds = await getSheetIds(sheetsClient, spreadsheetId);
+  const rows = [[TABS.GUEST_LOG, guestLogRow(entry)], [TABS.PANTRY_GUEST_LOG, pantryGuestLogRow(entry)]];
+  const requests = rows.map(([title, row]) => {
+    const sheetId = sheetIds.get(title);
+    if (sheetId === undefined) throw new Error(`Missing Sheet tab: ${title}`);
+    const values = row.map((value) => ({
+      userEnteredValue: typeof value === 'number' ? { numberValue: value } : { stringValue: String(value) },
+    }));
+    return { appendCells: { sheetId, rows: [{ values }], fields: 'userEnteredValue' } };
+  });
+  await sheetsClient.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+}
+
+async function getSheetIds(sheetsClient, spreadsheetId) {
+  const metadata = await sheetsClient.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties' });
+  return new Map(metadata.data.sheets.map((sheet) => [sheet.properties.title, sheet.properties.sheetId]));
+}
+
+// Test support: delete guest-log rows whose Name starts with a test marker.
+// Only reachable through the token-protected test cleanup route on the
+// Cloudflare Worker (off unless CLEANUP_TOKEN is set). The marker must look like
+// CSSTEST + at least 6 more characters so it can never match a real guest.
+const TEST_MARKER = /^CSSTEST[A-Z0-9]{6,}$/;
+
+async function deleteTestRows(serviceAccount, spreadsheetId, prefix) {
+  if (typeof prefix !== 'string' || !TEST_MARKER.test(prefix)) throw new Error('Invalid test marker');
+  const sheetsClient = await getSheetsClient(serviceAccount);
+  const sheetIds = await getSheetIds(sheetsClient, spreadsheetId);
+  const response = await sheetsClient.spreadsheets.values.batchGet({
+    spreadsheetId,
+    ranges: [`'${TABS.GUEST_LOG}'!B:B`, `'${TABS.PANTRY_GUEST_LOG}'!B:B`],
+  });
+  const deleted = {};
+  const requests = [];
+  [TABS.GUEST_LOG, TABS.PANTRY_GUEST_LOG].forEach((title, i) => {
+    const values = (response.data.valueRanges[i] && response.data.valueRanges[i].values) || [];
+    const rowIndexes = [];
+    values.forEach((row, index) => {
+      if (index > 0 && typeof row[0] === 'string' && row[0].startsWith(prefix)) rowIndexes.push(index);
+    });
+    deleted[title] = rowIndexes.length;
+    // Delete bottom-up so earlier deletions don't shift later ones.
+    for (const index of rowIndexes.reverse()) {
+      requests.push({ deleteDimension: { range: { sheetId: sheetIds.get(title), dimension: 'ROWS', startIndex: index, endIndex: index + 1 } } });
+    }
+  });
+  if (requests.length) await sheetsClient.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+  return deleted;
 }
 
 function toCount(value, fallback) {
@@ -383,4 +435,4 @@ async function getGuestHistory(serviceAccount, spreadsheetId) {
   }
 }
 
-module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, countGuestsToday, todayEastern, guestLogRow, pantryGuestLogRow, safeText, formatTimestamp, TABS };
+module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, countGuestsToday, deleteTestRows, todayEastern, guestLogRow, pantryGuestLogRow, safeText, formatTimestamp, TABS };

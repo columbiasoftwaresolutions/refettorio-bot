@@ -2,7 +2,7 @@ const path = require('path');
 const express = require('express');
 const {
   COOKIE_NAME,
-  DUMMY_HASH,
+  getDummyHash,
   verifyPassword,
   createSessionToken,
   sessionCookieOptions,
@@ -135,6 +135,14 @@ function createTwilioCheck({ authToken, enabled, webhookUrl }, log) {
   };
 }
 
+// On a Cloudflare Worker there's no filesystem: the Worker hands the pages'
+// HTML to the app as app.locals.pages. On Node/Vercel they're read from disk.
+function sendPage(app, res, name) {
+  const html = app.locals.pages && app.locals.pages[name];
+  if (html) return res.type('html').send(html);
+  res.sendFile(path.join(__dirname, `${name}.html`));
+}
+
 function createApp({ config, sheets, parseMessage, authConfig, log = console }) {
   const app = express();
   const pending = new Map();
@@ -174,7 +182,7 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
       return res.redirect(302, safeNextPath(req.query.next));
     }
     res.set('Cache-Control', 'no-store');
-    res.sendFile(path.join(__dirname, 'login.html'));
+    sendPage(app, res, 'login');
   });
 
   app.post('/login', (req, res) => {
@@ -195,7 +203,7 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
 
     const stored = authConfig.users.get(username);
     // Always run scrypt so unknown usernames are not distinguishable by timing.
-    const ok = verifyPassword(password, stored || DUMMY_HASH) && Boolean(stored);
+    const ok = verifyPassword(password, stored || getDummyHash()) && Boolean(stored);
     if (!ok) {
       loginLimiter.recordFailure(limiterKey);
       log.warn('[auth] failed sign-in attempt');
@@ -217,7 +225,7 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
 
   app.get('/checkin', staffPage, (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.sendFile(path.join(__dirname, 'checkin.html'));
+    sendPage(app, res, 'checkin');
   });
 
   // Every /api/checkin* route requires a signed-in staff member.
@@ -276,7 +284,12 @@ function createApp({ config, sheets, parseMessage, authConfig, log = console }) 
 
   // ─── Twilio webhook (WhatsApp meal-logging bot) ────────────────────────────
 
-  app.post('/webhook', twilioCheck, async (req, res) => {
+  app.post('/webhook', (req, res, next) => {
+    // The WhatsApp bot isn't served from the Cloudflare Worker (it stays on its
+    // existing host), so the webhook doesn't exist there.
+    if (process.env.CLOUDFLARE_WORKER === '1') return res.sendStatus(404);
+    next();
+  }, twilioCheck, async (req, res) => {
     const body = req.body || {};
     const rawMessage = String(body.Body || '').trim();
     const from = String(body.From || 'unknown');
