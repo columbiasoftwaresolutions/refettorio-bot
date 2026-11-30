@@ -1,13 +1,14 @@
 const Anthropic = require('@anthropic-ai/sdk');
 
-const SYSTEM_PROMPT = `You are a data parser for Refettorio Harlem, a NYC nonprofit kitchen that serves free meals.
+function buildSystemPrompt(today) {
+  return `You are a data parser for Refettorio Harlem, a NYC nonprofit kitchen that serves free meals.
 Your job is to read a staff message sent via WhatsApp after a meal service and extract structured data from it.
 
 Return ONLY a valid JSON object — no explanation, no markdown, no extra text.
 
 Rules:
 - Extract every field you can find. Leave fields as null if they are not mentioned.
-- "date" defaults to today's date (${new Date().toISOString().split('T')[0]}) if not stated.
+- "date" defaults to today's date (${today}) if not stated.
 - "meal_type" is "lunch" or "dinner" based on context clues. If unclear, null.
 - If a demographic breakdown is given as percentages (e.g. "40% seniors"), compute counts using the total meals figure if available. If total is unknown, store the percentage as a number.
 - IMPORTANT: These messages come from busy kitchen staff on their phones. Approximate language is NORMAL and expected. Words like "about", "roughly", "maybe", "around", "like", "approximately", "give or take" should be treated as exact numbers — just use the number they gave. Do NOT ask for clarification on approximate numbers. Do NOT set confidence to "low" because of approximate language.
@@ -48,6 +49,14 @@ Return this exact JSON shape:
   "clarification_needed": null | "string explaining what's unclear",
   "logged_by": ""
 }`;
+}
+
+// Today's date in New York as YYYY-MM-DD, worked out on every message so a
+// long-running server doesn't keep yesterday's date, and evening messages
+// aren't dated tomorrow (UTC).
+function todayInNewYork(now = new Date()) {
+  return now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
 
 async function parseMessage(rawText, apiKey) {
   const client = new Anthropic({ apiKey });
@@ -55,7 +64,7 @@ async function parseMessage(rawText, apiKey) {
   const response = await client.messages.create({
     model: 'claude-sonnet-4-6',
     max_tokens: 1024,
-    system: SYSTEM_PROMPT,
+    system: buildSystemPrompt(todayInNewYork()),
     messages: [
       {
         role: 'user',
@@ -79,4 +88,4 @@ async function parseMessage(rawText, apiKey) {
   return parsed;
 }
 
-module.exports = { parseMessage };
+module.exports = { parseMessage, todayInNewYork };
