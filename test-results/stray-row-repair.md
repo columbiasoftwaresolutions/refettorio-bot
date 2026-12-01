@@ -27,3 +27,10 @@ About 18 hours passed between steps 1 and 2. The tool only searches the last 10 
 - real guest check-ins since 03:06Z pushed them out of the 10-row window.
 
 This run can't tell which. No further removal attempts were made. Next step: look in the sheet for "Anonymous Guest" rows timestamped 2026-12-01 03:03Z (formerly Guest Log rows 12193–12194 and Pantry Guest Log rows 3005–3006). If they are still there, delete them by hand. Real guest rows must not be removed.
+
+## Follow-up: 2026-12-01, after step 3
+A read-only check of the sheet ("NEW Free Food Meals Tracking") through the Drive connector shows each tab's data range now reaches:
+- Guest Log: `A1:H12234` (the test rows were 12193–12194, so 40 rows have been added since)
+- Pantry Guest Log: `A1:G3080` (the test rows were 3005–3006, so 74 rows have been added since)
+
+So the no-match result came from real check-ins pushing the test rows outside the tool's 10-row window. **The 4 test rows are most likely still in the sheet**, and they will need to be deleted by hand. The connector can only read this sheet, not edit it, and the cleanup tool isn't designed to reach rows that far up.
