@@ -34,3 +34,6 @@ A read-only check of the sheet ("NEW Free Food Meals Tracking") through the Driv
 - Pantry Guest Log: `A1:G3080` (the test rows were 3005–3006, so 74 rows have been added since)
 
 So the no-match result came from real check-ins pushing the test rows outside the tool's 10-row window. **The 4 test rows are most likely still in the sheet**, and they will need to be deleted by hand. The connector can only read this sheet, not edit it, and the cleanup tool isn't designed to reach rows that far up.
+
+## Resolution: 2026-12-01
+The owner deleted all 4 test rows by hand in the sheet (2 in Guest Log, 2 in Pantry Guest Log). **Resolved.**
