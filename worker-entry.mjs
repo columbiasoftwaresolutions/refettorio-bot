@@ -36,11 +36,22 @@ async function testCleanup(request, env) {
       !timingSafeEqual(request.headers.get('x-cleanup-token') || '', env.CLEANUP_TOKEN)) {
     return new Response('Not found', { status: 404 });
   }
-  const { prefix } = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => ({}));
   const sheets = await import('./sheets.js');
-  const { deleteTestRows } = sheets.default || sheets;
+  const { deleteTestRows, deleteExactTailRows } = sheets.default || sheets;
+  const serviceAccount = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+  if (Array.isArray(body.exactRows)) {
+    try {
+      const result = await deleteExactTailRows(serviceAccount, env.GOOGLE_SHEETS_ID, body.exactRows, { dryRun: body.dryRun !== false });
+      console.log('[test-cleanup] exact rows', JSON.stringify(result));
+      return Response.json({ ok: true, ...result });
+    } catch (error) {
+      return Response.json({ ok: false, error: error.message }, { status: 409 });
+    }
+  }
+  const { prefix } = body;
   try {
-    const deleted = await deleteTestRows(JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON), env.GOOGLE_SHEETS_ID, prefix);
+    const deleted = await deleteTestRows(serviceAccount, env.GOOGLE_SHEETS_ID, prefix);
     console.log('[test-cleanup] deleted rows', JSON.stringify(deleted));
     return Response.json({ ok: true, deleted });
   } catch (error) {
