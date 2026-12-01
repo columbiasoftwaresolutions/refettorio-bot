@@ -1,0 +1,61 @@
+{
+  "A": {
+    "pass": true,
+    "ev": "status 303, Location /login?error=invalid&next=%2Fcheckin, Set-Cookie headers: 0, build beab84f6c"
+  },
+  "B": {
+    "pass": true,
+    "ev": "raw POST 303 -> /checkin; cookie: refettorio_session=<redacted>; Max-Age=1209600; Path=/; Expires=Tue, 15 Dec 2026 02:19:47 GMT; HttpOnly; Secure; SameSite=Strict; iPhone 13 at /checkin, desktop at /checkin"
+  },
+  "B-pixel5": {
+    "pass": true,
+    "ev": "Pixel 5 sign-in lands on /checkin"
+  },
+  "C": {
+    "pass": true,
+    "ev": "toasts: \"✓ CSSTEST086C3221 Kids — 3 meals\" | \"✓ CSSTEST086C3221 PantryKids — 1 bag\" | \"✓ CSSTEST086C3221 Both — 1 meal, 1 bag\"; queue emptied=true; count 0 -> 7 (+7); UI Today=7"
+  },
+  "F": {
+    "pass": true,
+    "ev": "suggestions: [\"CSSTEST086C3221 Kids\"]; after tap input=\"CSSTEST086C3221 Kids\""
+  },
+  "G": {
+    "pass": true,
+    "ev": "toast after undo \"Check-in undone\"; POSTs during 8s=0; queue=0; count 7->7"
+  },
+  "D": {
+    "pass": true,
+    "ev": "banner visible=true; queue while offline=1; Today 7->8 while offline; after online queue emptied=true; server count 7->8; total since baseline +8"
+  },
+  "E": {
+    "pass": true,
+    "ev": "intercepted=true; button \"Review 1 uncertain save\" visible=true; name field editable=true, submit enabled (form filled? n/a)=true; resend queue emptied=true; dialog open after=false; count 8->9; total since baseline +9"
+  },
+  "H": {
+    "pass": true,
+    "ev": "after sign out url=/login; /api/checkin/count -> 401"
+  },
+  "I": {
+    "pass": true,
+    "ev": "wrong token -> 404"
+  },
+  "cleanup1": {
+    "status": 200,
+    "body": "{\"ok\":true,\"deleted\":{\"Guest Log\":4,\"Pantry Guest Log\":2}}"
+  },
+  "cleanup2": {
+    "status": 200,
+    "body": "{\"ok\":true,\"deleted\":{\"Guest Log\":0,\"Pantry Guest Log\":0}}"
+  },
+  "final": {
+    "baseline": 0,
+    "baseBody": {
+      "count": 0
+    },
+    "after": {
+      "count": 0
+    },
+    "guestsStatus": 200,
+    "markerInGuests": false
+  }
+}
