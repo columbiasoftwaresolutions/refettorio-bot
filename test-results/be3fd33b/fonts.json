@@ -1,0 +1,27 @@
+{
+  "nw": 480,
+  "complete": true,
+  "countText": "TODAY\n0",
+  "countColor": "rgb(255, 255, 255)",
+  "countBg": "rgb(14, 17, 75)",
+  "countTransform": "uppercase",
+  "signout": "Sign out",
+  "signoutVisible": true,
+  "favicon": {
+    "rel": "icon",
+    "type": "image/png",
+    "href": "data:image/png;base64,iVBORw0KGgoAAAANSU…"
+  },
+  "bodyFont": "Montserrat, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+  "montserrat": true,
+  "fontFaces": [
+    "Montserrat:unloaded",
+    "Montserrat:unloaded",
+    "Montserrat:unloaded",
+    "Montserrat:unloaded",
+    "Montserrat:loaded",
+    "Montserrat:unloaded",
+    "Montserrat:unloaded",
+    "Montserrat:unloaded"
+  ]
+}
