@@ -71,3 +71,24 @@ test('test cleanup only accepts a CSSTEST marker', async () => {
     await assert.rejects(deleteTestRows({}, 'id', bad), /Invalid test marker/);
   }
 });
+
+test('timestamps are written as real New York date-times, like the existing rows', () => {
+  const { sheetsSerialEastern, rowToCells, guestLogRow, pantryGuestLogRow } = require('../sheets');
+  // 3:03 PM in New York on Nov 24 2026 (EST) — the sheet's last real row shows exactly this
+  const serial = sheetsSerialEastern('2026-11-24T20:03:00Z');
+  assert.equal(serial.toFixed(6), (46350 + (15 * 60 + 3) / 1440).toFixed(6));
+  // Daylight time is handled too: 5:30 PM EDT on Jul 1 2026
+  assert.equal(sheetsSerialEastern('2026-07-01T21:30:00Z').toFixed(6), (46204 + (17 * 60 + 30) / 1440).toFixed(6));
+
+  const ts = '2026-11-24T20:03:00Z';
+  const cells = rowToCells(guestLogRow({ name: '=HYPERLINK("x")', ageRange: '60+', children: 1, meals: 2, firstVisit: true, timestamp: ts }), ts);
+  assert.deepEqual(cells[0].userEnteredFormat, { numberFormat: { type: 'DATE_TIME', pattern: 'm/d/yyyy, h:mm am/pm' } });
+  assert.equal(typeof cells[0].userEnteredValue.numberValue, 'number');
+  assert.deepEqual(cells[1], { userEnteredValue: { stringValue: '=HYPERLINK("x")' } }); // text, never a formula
+  assert.deepEqual(cells[2], {});                                    // ZIP left truly empty
+  assert.deepEqual(cells[5], { userEnteredValue: { numberValue: 1 } }); // children as a number
+  assert.deepEqual(cells[6], { userEnteredValue: { numberValue: 2 } }); // meals as a number
+  assert.deepEqual(cells[7], { userEnteredValue: { stringValue: 'Yes' } });
+  assert.equal(cells.length, 8);
+  assert.equal(rowToCells(pantryGuestLogRow({ timestamp: ts }), ts).length, 7);
+});

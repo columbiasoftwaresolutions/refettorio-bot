@@ -255,8 +255,8 @@ async function logRaw(serviceAccount, spreadsheetId, { phoneNumber, rawMessage, 
 
 // Guest Log row. Every field except the timestamp is optional; missing values
 // become an empty cell. The app no longer collects ZIP codes, but the column is
-// kept so existing sheets and reports line up. Rows are written RAW, so text
-// is stored exactly as typed and never runs as a formula.
+// kept so existing sheets and reports line up. Cells are written by
+// rowToCells(), so text is stored exactly as typed and never runs as a formula.
 function guestLogRow({ name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp }) {
   const ts = formatTimestamp(timestamp || new Date());
   return [ts, name || '', zipCode || '', visitType || '', ageRange || '', children || 0, meals ?? 1, firstVisit ? 'Yes' : ''];
@@ -268,49 +268,75 @@ function pantryGuestLogRow({ name, zipCode, ageRange, children, bags, firstVisit
   return [ts, name || '', zipCode || '', ageRange || '', children || 0, bags ?? 1, firstVisit ? 'Yes' : ''];
 }
 
-// Append a restaurant guest check-in row
-async function appendGuestLog(serviceAccount, spreadsheetId, { name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp }) {
-  const sheetsClient = await getSheetsClient(serviceAccount);
-  const row = guestLogRow({ name, zipCode, visitType, ageRange, children, meals, firstVisit, timestamp });
+// The guest logs' Timestamp column holds real date-times formatted like this,
+// so new rows must match (a text timestamp would break sorting, filters and
+// monthly totals in Refettorio's own reports).
+const TIMESTAMP_FORMAT = { type: 'DATE_TIME', pattern: 'm/d/yyyy, h:mm am/pm' };
 
-  await sheetsClient.spreadsheets.values.append({
-    spreadsheetId,
-    range: `'${TABS.GUEST_LOG}'!A:H`,
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: { values: [row] },
+// Google Sheets date serial (days since 1899-12-30) for a moment, as wall-clock
+// time in New York, which is what the existing rows show.
+function sheetsSerialEastern(timestamp) {
+  const d = timestamp instanceof Date ? timestamp : new Date(timestamp || Date.now());
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(d).map((p) => [p.type, p.value]));
+  const wallClockUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return (wallClockUtc - Date.UTC(1899, 11, 30)) / 86400000;
+}
+
+// Row values → Sheets cells. Text is stored as text (never evaluated as a
+// formula), numbers as numbers, blanks as truly empty cells, and column A as a
+// real date-time in the same format as the rest of the column.
+function rowToCells(row, timestamp) {
+  return row.map((value, i) => {
+    if (i === 0) {
+      return { userEnteredValue: { numberValue: sheetsSerialEastern(timestamp) }, userEnteredFormat: { numberFormat: TIMESTAMP_FORMAT } };
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) return { userEnteredValue: { numberValue: value } };
+    if (value === undefined || value === null || value === '') return {};
+    return { userEnteredValue: { stringValue: String(value) } };
   });
+}
+
+async function appendRows(serviceAccount, spreadsheetId, rows) {
+  const sheetsClient = await getSheetsClient(serviceAccount);
+  const sheetIds = await getSheetIds(sheetsClient, spreadsheetId);
+  const requests = rows.map(({ tab, row, timestamp }) => {
+    const sheetId = sheetIds.get(tab);
+    if (sheetId === undefined) throw new Error(`Missing Sheet tab: ${tab}`);
+    return {
+      appendCells: {
+        sheetId,
+        rows: [{ values: rowToCells(row, timestamp) }],
+        fields: 'userEnteredValue,userEnteredFormat.numberFormat',
+      },
+    };
+  });
+  // One batchUpdate is applied atomically, so "Both" can't leave the two logs out of step.
+  await sheetsClient.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+}
+
+// Append a restaurant guest check-in row
+async function appendGuestLog(serviceAccount, spreadsheetId, entry) {
+  await appendRows(serviceAccount, spreadsheetId, [
+    { tab: TABS.GUEST_LOG, row: guestLogRow(entry), timestamp: entry.timestamp },
+  ]);
 }
 
 // Append a pantry guest check-in row
-async function appendPantryGuestLog(serviceAccount, spreadsheetId, { name, zipCode, ageRange, children, bags, firstVisit, timestamp }) {
-  const sheetsClient = await getSheetsClient(serviceAccount);
-  const row = pantryGuestLogRow({ name, zipCode, ageRange, children, bags, firstVisit, timestamp });
-
-  await sheetsClient.spreadsheets.values.append({
-    spreadsheetId,
-    range: `'${TABS.PANTRY_GUEST_LOG}'!A:G`,
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: { values: [row] },
-  });
+async function appendPantryGuestLog(serviceAccount, spreadsheetId, entry) {
+  await appendRows(serviceAccount, spreadsheetId, [
+    { tab: TABS.PANTRY_GUEST_LOG, row: pantryGuestLogRow(entry), timestamp: entry.timestamp },
+  ]);
 }
 
-// Append to both Guest Log and Pantry Guest Log (for "Both" mode) in a single
-// batchUpdate, which Sheets applies atomically: the two logs can't diverge.
+// Append to both Guest Log and Pantry Guest Log (for "Both" mode), atomically.
 async function appendBothLogs(serviceAccount, spreadsheetId, entry) {
-  const sheetsClient = await getSheetsClient(serviceAccount);
-  const sheetIds = await getSheetIds(sheetsClient, spreadsheetId);
-  const rows = [[TABS.GUEST_LOG, guestLogRow(entry)], [TABS.PANTRY_GUEST_LOG, pantryGuestLogRow(entry)]];
-  const requests = rows.map(([title, row]) => {
-    const sheetId = sheetIds.get(title);
-    if (sheetId === undefined) throw new Error(`Missing Sheet tab: ${title}`);
-    const values = row.map((value) => ({
-      userEnteredValue: typeof value === 'number' ? { numberValue: value } : { stringValue: String(value) },
-    }));
-    return { appendCells: { sheetId, rows: [{ values }], fields: 'userEnteredValue' } };
-  });
-  await sheetsClient.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+  await appendRows(serviceAccount, spreadsheetId, [
+    { tab: TABS.GUEST_LOG, row: guestLogRow(entry), timestamp: entry.timestamp },
+    { tab: TABS.PANTRY_GUEST_LOG, row: pantryGuestLogRow(entry), timestamp: entry.timestamp },
+  ]);
 }
 
 async function getSheetIds(sheetsClient, spreadsheetId) {
@@ -435,4 +461,4 @@ async function getGuestHistory(serviceAccount, spreadsheetId) {
   }
 }
 
-module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, countGuestsToday, deleteTestRows, todayEastern, guestLogRow, pantryGuestLogRow, safeText, formatTimestamp, TABS };
+module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, countGuestsToday, deleteTestRows, todayEastern, rowToCells, sheetsSerialEastern, guestLogRow, pantryGuestLogRow, safeText, formatTimestamp, TABS };
