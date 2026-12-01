@@ -461,4 +461,69 @@ async function getGuestHistory(serviceAccount, spreadsheetId) {
   }
 }
 
-module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, countGuestsToday, deleteTestRows, todayEastern, rowToCells, sheetsSerialEastern, guestLogRow, pantryGuestLogRow, safeText, formatTimestamp, TABS };
+// One-off repair tool: delete specific rows that were added by mistake, only
+// when they are the very last rows of their tab and every cell matches exactly.
+// Reached only through the token-protected cleanup route (off unless the
+// CLEANUP_TOKEN secret is set). `targets`: [{ tab, timestamp (ISO), values }]
+// where `values` are the expected cells after the timestamp ('' = empty).
+function matchTailRows(tailRows, firstRowNumber, targets) {
+  const sameCell = (actual, expected) => {
+    if (expected === '' || expected === null || expected === undefined) return actual === undefined || actual === null || actual === '';
+    if (typeof expected === 'number') return Number(actual) === expected;
+    return actual === expected;
+  };
+  const matched = [];
+  for (const target of targets) {
+    const wantSerial = sheetsSerialEastern(target.timestamp);
+    const hits = [];
+    tailRows.forEach((row, i) => {
+      const serialOk = typeof row[0] === 'number' && Math.abs(row[0] - wantSerial) < 1.5 / 86400;
+      const cellsOk = target.values.every((v, k) => sameCell(row[k + 1], v)) &&
+        row.slice(target.values.length + 1).every((v) => v === undefined || v === null || v === '');
+      if (serialOk && cellsOk) hits.push(firstRowNumber + i);
+    });
+    if (hits.length !== 1) return { ok: false, reason: `expected exactly 1 match for ${JSON.stringify(target)}, found ${hits.length}` };
+    matched.push(hits[0]);
+  }
+  // The matched rows must be exactly the last rows of the tab: nothing real after them.
+  const lastRow = firstRowNumber + tailRows.length - 1;
+  const sorted = [...matched].sort((a, b) => a - b);
+  if (new Set(sorted).size !== sorted.length) return { ok: false, reason: 'two targets matched the same row' };
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[sorted.length - 1 - i] !== lastRow - i) return { ok: false, reason: 'matched rows are not the last rows of the tab' };
+  }
+  return { ok: true, rows: sorted };
+}
+
+async function deleteExactTailRows(serviceAccount, spreadsheetId, targets, { dryRun = true } = {}) {
+  if (!Array.isArray(targets) || targets.length === 0 || targets.length > 10) throw new Error('Invalid targets');
+  const tabs = [...new Set(targets.map((t) => t.tab))];
+  if (!tabs.every((t) => t === TABS.GUEST_LOG || t === TABS.PANTRY_GUEST_LOG)) throw new Error('Invalid tab');
+  const sheetsClient = await getSheetsClient(serviceAccount);
+  const sheetIds = await getSheetIds(sheetsClient, spreadsheetId);
+  const plan = {};
+  const requests = [];
+  for (const tab of tabs) {
+    const colA = await sheetsClient.spreadsheets.values.get({ spreadsheetId, range: `'${tab}'!A:A` });
+    const lastRow = (colA.data.values || []).length; // 1-based number of the last row with data
+    const firstRow = Math.max(2, lastRow - 9);
+    const tail = await sheetsClient.spreadsheets.values.get({
+      spreadsheetId,
+      range: `'${tab}'!A${firstRow}:H${lastRow}`,
+      valueRenderOption: 'UNFORMATTED_VALUE',
+      dateTimeRenderOption: 'SERIAL_NUMBER',
+    });
+    const rows = tail.data.values || [];
+    while (rows.length < lastRow - firstRow + 1) rows.push([]);
+    const result = matchTailRows(rows, firstRow, targets.filter((t) => t.tab === tab));
+    if (!result.ok) throw new Error(`${tab}: ${result.reason}`);
+    plan[tab] = result.rows;
+    for (const rowNumber of [...result.rows].sort((a, b) => b - a)) {
+      requests.push({ deleteDimension: { range: { sheetId: sheetIds.get(tab), dimension: 'ROWS', startIndex: rowNumber - 1, endIndex: rowNumber } } });
+    }
+  }
+  if (!dryRun) await sheetsClient.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+  return { dryRun, rows: plan };
+}
+
+module.exports = { ensureAllTabs, logService, logRaw, getSheetsClient, appendDailyLog, appendFoodRescue, appendRawLog, appendGuestLog, appendPantryGuestLog, appendBothLogs, getGuestCountToday, getGuestHistory, buildGuestHistory, countGuestsToday, deleteTestRows, deleteExactTailRows, matchTailRows, todayEastern, rowToCells, sheetsSerialEastern, guestLogRow, pantryGuestLogRow, safeText, formatTimestamp, TABS };

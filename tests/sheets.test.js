@@ -92,3 +92,25 @@ test('timestamps are written as real New York date-times, like the existing rows
   assert.equal(cells.length, 8);
   assert.equal(rowToCells(pantryGuestLogRow({ timestamp: ts }), ts).length, 7);
 });
+
+test('exact tail-row repair only matches exact rows at the very end of a tab', () => {
+  const { matchTailRows, sheetsSerialEastern } = require('../sheets');
+  const ts = (iso) => sheetsSerialEastern(iso);
+  const real = [ts('2026-11-24T20:03:00Z'), 'Eduardo Diaz', 10035, 'Dining In', '18-59', 0, 1];
+  const stray1 = [ts('2026-12-01T03:03:13Z'), 'Anonymous Guest', undefined, 'Dining In', '60+', 1, 3, 'Yes'];
+  const stray2 = [ts('2026-12-01T03:03:26Z'), 'Anonymous Guest', undefined, undefined, undefined, 0, 1];
+  const t1 = { tab: 'Guest Log', timestamp: '2026-12-01T03:03:13Z', values: ['Anonymous Guest', '', 'Dining In', '60+', 1, 3, 'Yes'] };
+  const t2 = { tab: 'Guest Log', timestamp: '2026-12-01T03:03:26Z', values: ['Anonymous Guest', '', '', '', 0, 1, ''] };
+
+  assert.deepEqual(matchTailRows([real, stray1, stray2], 100, [t1, t2]), { ok: true, rows: [101, 102] });
+  // A real row after the stray ones: refuse
+  assert.equal(matchTailRows([stray1, stray2, real], 100, [t1, t2]).ok, false);
+  // Any cell different: refuse
+  assert.equal(matchTailRows([real, stray1, stray2], 100, [{ ...t1, values: ['Anonymous Guest', '', 'Dining In', '60+', 1, 4, 'Yes'] }, t2]).ok, false);
+  // Timestamp off by more than a second: refuse
+  assert.equal(matchTailRows([real, stray1, stray2], 100, [{ ...t1, timestamp: '2026-12-01T03:03:20Z' }, t2]).ok, false);
+  // Duplicate identical rows (ambiguous): refuse
+  assert.equal(matchTailRows([stray2, stray2], 100, [t2]).ok, false);
+  // Never matches a real guest
+  assert.equal(matchTailRows([real], 100, [{ tab: 'Guest Log', timestamp: '2026-11-24T20:03:00Z', values: ['Eduardo Diaz', 10035, 'Dining In', '18-59', 0, 2] }]).ok, false);
+});
